@@ -5,59 +5,63 @@
 
 /** Aggregate totals from the most recent ecosystem probe. */
 export const SNAPSHOT = {
-  "day": "2026-08-23",
-  "startedAt": "2026-08-23T15:00:15.869Z",
+  "day": "2026-12-21",
+  "startedAt": "2026-12-21T15:19:13.692Z",
   "specReleasedAt": "2026-07-28",
   "rulesVerifiedAt": "2026-08-01",
-  "registryEntries": 24365,
-  "localOnly": 10984,
-  "probed": 13380,
+  "registryEntries": 101179,
+  "localOnly": 28374,
+  "probed": 71259,
   "outcomes": {
-    "graded": 10890,
-    "silent": 1597,
-    "unreachable": 892,
+    "graded": 54943,
+    "silent": 5937,
+    "unreachable": 10378,
     "blocked": 1
   },
-  "graded": 10890,
+  "graded": 54943,
   "eras": {
-    "modern": 96,
-    "dual": 594,
-    "legacy": 6541,
-    "unknown": 3659
+    "modern": 2570,
+    "dual": 10988,
+    "legacy": 22640,
+    "unknown": 18745
   },
-  "touchedSinceSpec": 6191,
-  "legacyAmongTouched": 3950,
+  "touchedSinceSpec": 51310,
+  "legacyAmongTouched": 20682,
   "touchedBySource": {
     "repository": {
-      "total": 4325,
-      "legacy": 3223,
-      "unknownEra": 806
+      "total": 4896,
+      "legacy": 1217,
+      "unknownEra": 2307
     },
     "registry": {
-      "total": 1866,
-      "legacy": 727,
-      "unknownEra": 912
+      "total": 46414,
+      "legacy": 19465,
+      "unknownEra": 15081
     }
   },
-  "withCritical": 7230,
+  "withCritical": 24763,
   "grades": {
-    "A": 3572,
-    "B": 88,
-    "C": 6692,
-    "D": 442,
-    "F": 96
+    "A": 29550,
+    "B": 630,
+    "C": 24064,
+    "D": 621,
+    "F": 78
   },
   "ruleCounts": {
-    "MCP001": 6541,
-    "MCP002": 310,
-    "MCP003": 408,
-    "MCP004": 4,
-    "MCP005": 2,
-    "MCP006": 677,
+    "MCP001": 22640,
+    "MCP002": 518,
+    "MCP003": 895,
+    "MCP004": 3,
+    "MCP005": 1,
+    "MCP006": 2061,
     "MCP007": 0,
-    "MCP008": 17,
-    "MCP101": 594,
-    "MCP102": 74
+    "MCP008": 65,
+    "MCP009": 0,
+    "MCP010": 0,
+    "MCP011": 0,
+    "MCP012": 0,
+    "MCP101": 10988,
+    "MCP102": 664
   }
 } as const;
 
