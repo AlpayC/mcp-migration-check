@@ -2,7 +2,11 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "outDir": "dist",
-    "rootDir": "src"
+    "rootDir": "src",
+    // Spelled out, not inherited: TypeScript 6 stopped loading every
+    // `@types/*` package by default, and this project needs Node's for
+    // `node:fs`, `fetch` and `URL`.
+    "types": ["node"]
   },
   "include": ["src/**/*"]
 }

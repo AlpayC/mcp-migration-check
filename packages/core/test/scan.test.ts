@@ -8,13 +8,16 @@ import path from "node:path";
 
 import {
   classifyGoSdkVersion,
+  classifyNuGetVersion,
   classifyPythonSdkSpecifier,
   parseCargoToml,
   parseGoMod,
   parseGoWork,
+  parseMsBuildPackages,
   parsePythonSdkRequirements,
   scanSource,
 } from "../src/scan";
+import { evaluate } from "../src/engine";
 
 test("classifies only Python SDK constraints that force one major line", () => {
   const cases = [
@@ -537,7 +540,7 @@ async function withTempDir(run: (dir: string) => Promise<void>): Promise<void> {
   }
 }
 
-test("the scan does not follow a symlink out of the tree it was given", async () => {
+test("the scan does not follow a symlink out of the tree it was given", async (t) => {
   // A symlink is neither a directory nor, to `!isDirectory()`, anything worth
   // excluding — so `escape.go -> ../outside.txt` used to be read, and its lines
   // were reported as `escape.go:2`. That attributes content from outside the
@@ -546,7 +549,16 @@ test("the scan does not follow a symlink out of the tree it was given", async ()
     const repo = path.join(dir, "repo");
     await fs.mkdir(repo);
     await fs.writeFile(path.join(dir, "outside.txt"), "Mcp-Session-Id: leaked\n");
-    await fs.symlink(path.join("..", "outside.txt"), path.join(repo, "escape.go"));
+    try {
+      await fs.symlink(path.join("..", "outside.txt"), path.join(repo, "escape.go"));
+    } catch (err) {
+      // Windows refuses to create a symlink without Developer Mode or admin
+      // rights. Nothing about the scan is being tested at that point, so this
+      // is a skip, as with mkfifo below. CI runs on Linux, where it is not.
+      if ((err as NodeJS.ErrnoException).code !== "EPERM") throw err;
+      t.skip("creating symlinks is not permitted on this machine");
+      return;
+    }
 
     const result = await scanSource(repo);
     assert.equal(result.filesScanned, 0, "the symlinked file must not be read");
@@ -1140,4 +1152,216 @@ test("a go.work below a module does not govern it", async () => {
 test("parseGoWork reads a quoted use path containing a space", () => {
   const work = parseGoWork('go 1.25.0\nuse "./my svc"\n');
   assert.deepEqual(work.uses, ["./my svc"]);
+});
+
+// ── issue #19: session state under the spellings `sessionId` leaves out ──
+
+async function mcp002In(files: Record<string, string>) {
+  let found: ReturnType<typeof evaluate>[number] | undefined;
+  await withTempDir(async (dir) => {
+    for (const [name, body] of Object.entries(files)) {
+      await fs.mkdir(path.dirname(path.join(dir, name)), { recursive: true });
+      await fs.writeFile(path.join(dir, name), body);
+    }
+    found = evaluate({ source: await scanSource(dir) }).find((f) => f.ruleId === "MCP002");
+  });
+  return found;
+}
+
+test("a Python server keyed by a bare session_id is no longer an A", async () => {
+  const f = await mcp002In({
+    "pyproject.toml": '[project]\nname = "x"\ndependencies = ["mcp>=1.28,<2"]\n',
+    "server.py": [
+      "sessions = {}",
+      "",
+      "def handle(request):",
+      '    session_id = request.headers.get("x-session")',
+      "    return sessions.setdefault(session_id, {})",
+      "",
+    ].join("\n"),
+  });
+  assert.ok(f, "the example from #19 graded A (100/100)");
+  assert.equal(f.severity, "warning");
+  assert.equal(f.location, "server.py:5");
+});
+
+test("a Go server keyed by sessionID is no longer an A", async () => {
+  const f = await mcp002In({
+    "go.mod": `module example.com/x\n\nrequire ${GO_SDK} v1.6.1\n`,
+    "main.go": [
+      "package main",
+      "",
+      "var sessions = map[string]*Session{}",
+      "",
+      "func handle(sessionID string) *Session {",
+      "\treturn sessions[sessionID]",
+      "}",
+      "",
+    ].join("\n"),
+  });
+  assert.ok(f, "the Go example from #19 graded A (100/100)");
+  assert.equal(f.severity, "warning");
+  assert.equal(f.location, "main.go:6");
+});
+
+test("a Flask login store with no MCP dependency stays quiet", async () => {
+  const f = await mcp002In({
+    "requirements.txt": "flask>=3\n",
+    "app.py": [
+      "from flask import request",
+      "sessions = {}",
+      "def me():",
+      '    session_id = request.cookies["sid"]',
+      "    return sessions[session_id]",
+      "",
+    ].join("\n"),
+  });
+  assert.equal(f, undefined, "a web login is not an MCP server's problem");
+});
+
+test("a SessionID tool argument is not mistaken for a session store", async () => {
+  // MCP002's own fix tells servers to take state back as a tool argument, so
+  // the name alone must never match.
+  const f = await mcp002In({
+    "go.mod": `module example.com/x\n\nrequire ${GO_SDK} v1.6.1\n`,
+    "main.go": [
+      "package main",
+      "",
+      "type Args struct {",
+      '\tSessionID string `json:"session_id"`',
+      "}",
+      "",
+      "func handle(a Args) string { return a.SessionID }",
+      "",
+    ].join("\n"),
+  });
+  assert.equal(f, undefined);
+});
+
+test("the session-store signal reads Rust's lock-and-get chain", async () => {
+  await withTempDir(async (dir) => {
+    await fs.writeFile(
+      path.join(dir, "lib.rs"),
+      "fn h(&self, session_id: String) { let s = self.sessions.lock().unwrap().get(&session_id); }\n",
+    );
+    const r = await scanSource(dir);
+    assert.equal(r.matches.sessionStore.length, 1);
+  });
+});
+
+// ── C#: MSBuild manifests and MCP012 ─────────────────────────────────────
+
+test("classifies NuGet versions and ranges by the 2.0 line", () => {
+  const cases: [string, string][] = [
+    ["1.4.2", "legacy"],
+    ["0.9.0-preview.2", "legacy"],
+    ["1.*", "legacy"],
+    ["[1.4.2]", "legacy"],
+    ["[1.0,2.0)", "legacy"],
+    ["(,1.9]", "legacy"],
+    ["2.5.0", "modern"],
+    ["2.0.0-preview.1", "modern"],
+    ["2.*", "modern"],
+    ["[2.0,3.0)", "modern"],
+    ["[1.0,3.0)", "unknown"],
+    ["[1.0,)", "unknown"],
+    ["*", "unknown"],
+    ["$(McpVersion)", "unknown"],
+    ["", "unknown"],
+  ];
+  for (const [version, line] of cases) {
+    assert.equal(classifyNuGetVersion(version), line, version);
+  }
+});
+
+test("reads PackageReference in either attribute order, with a Version child", () => {
+  const entries = parseMsBuildPackages(
+    [
+      "<Project>",
+      "  <ItemGroup>",
+      '    <PackageReference Include="ModelContextProtocol" Version="1.4.2" />',
+      '    <PackageReference Version="1.3.0" Include="ModelContextProtocol.Core" />',
+      '    <PackageReference Include="ModelContextProtocol.AspNetCore">',
+      "      <Version>1.2.0</Version>",
+      "    </PackageReference>",
+      '    <!-- <PackageReference Include="ModelContextProtocol" Version="0.1.0" /> -->',
+      "  </ItemGroup>",
+      "</Project>",
+    ].join("\n"),
+  );
+  assert.deepEqual(
+    entries.map((e) => [e.name, e.version, e.line]),
+    [
+      ["ModelContextProtocol", "1.4.2", 3],
+      ["ModelContextProtocol.Core", "1.3.0", 4],
+      ["ModelContextProtocol.AspNetCore", "1.2.0", 5],
+    ],
+    "a commented-out reference is not a reference",
+  );
+});
+
+async function scanTree(files: Record<string, string>) {
+  let result: Awaited<ReturnType<typeof scanSource>> | undefined;
+  await withTempDir(async (dir) => {
+    for (const [name, body] of Object.entries(files)) {
+      await fs.mkdir(path.dirname(path.join(dir, name)), { recursive: true });
+      await fs.writeFile(path.join(dir, name), body);
+    }
+    result = await scanSource(dir);
+  });
+  return result!;
+}
+
+const csproj = (ref: string) =>
+  `<Project Sdk="Microsoft.NET.Sdk.Web">\n  <ItemGroup>\n    ${ref}\n  </ItemGroup>\n</Project>\n`;
+
+test("a C# server on the 1.x SDK fires MCP012 at its csproj line", async () => {
+  const r = await scanTree({
+    "src/Notes/Notes.csproj": csproj('<PackageReference Include="ModelContextProtocol.AspNetCore" Version="1.4.2" />'),
+  });
+  const f = evaluate({ source: r }).find((x) => x.ruleId === "MCP012");
+  assert.ok(f, "a C# scan used to report nothing at all");
+  assert.equal(f.severity, "warning");
+  assert.equal(f.location, "src/Notes/Notes.csproj:3");
+});
+
+test("a C# server on 2.x is quiet", async () => {
+  const r = await scanTree({
+    "Notes.csproj": csproj('<PackageReference Include="ModelContextProtocol" Version="2.5.0" />'),
+  });
+  assert.deepEqual(evaluate({ source: r }), []);
+});
+
+test("central package management points the finding at Directory.Packages.props", async () => {
+  const r = await scanTree({
+    "Directory.Packages.props": [
+      "<Project>",
+      "  <ItemGroup>",
+      '    <PackageVersion Include="ModelContextProtocol" Version="1.4.2" />',
+      "  </ItemGroup>",
+      "</Project>",
+    ].join("\n"),
+    "src/A/A.csproj": csproj('<PackageReference Include="ModelContextProtocol" />'),
+    "src/B/B.csproj": csproj('<PackageReference Include="ModelContextProtocol" />'),
+  });
+  const deps = (r.sdkDependencies ?? []).filter((d) => d.ecosystem === "nuget");
+  assert.equal(deps.length, 1, "two projects sharing one central version are one line to change");
+  const f = evaluate({ source: r }).find((x) => x.ruleId === "MCP012");
+  assert.ok(f);
+  assert.equal(f.location, "Directory.Packages.props:3");
+});
+
+test("a reference whose version cannot be resolved reports nothing", async () => {
+  const r = await scanTree({
+    "A.csproj": csproj('<PackageReference Include="ModelContextProtocol" Version="$(McpVersion)" />'),
+    "B/B.csproj": csproj('<PackageReference Include="ModelContextProtocol" />'),
+  });
+  assert.ok(!evaluate({ source: r }).some((x) => x.ruleId === "MCP012"));
+});
+
+test("an extension package is not read as the SDK itself", async () => {
+  const r = await scanTree({
+    "A.csproj": csproj('<PackageReference Include="ModelContextProtocol.Extensions.Tasks" Version="1.0.0" />'),
+  });
+  assert.deepEqual(r.sdkDependencies?.filter((d) => d.ecosystem === "nuget"), []);
 });

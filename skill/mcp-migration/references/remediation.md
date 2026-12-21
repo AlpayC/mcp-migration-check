@@ -14,6 +14,7 @@ saw, how to tell a real hazard from noise, and the shape of the fix.
 - [MCP009 — Python SDK still on the v1 line](#mcp009--python-sdk-still-on-the-v1-line)
 - [MCP010 — Rust MCP SDK on a pre-2026-07-28 line](#mcp010--rust-mcp-sdk-on-a-pre-2026-07-28-line)
 - [MCP011 — Go MCP SDK not serving the 2026-07-28 revision](#mcp011--go-mcp-sdk-not-serving-the-2026-07-28-revision)
+- [MCP012 — C# MCP SDK on a pre-2026-07-28 line](#mcp012--c-mcp-sdk-on-a-pre-2026-07-28-line)
 - [MCP101 / MCP102 — compatibility observations](#mcp101--mcp102--compatibility-observations)
 
 Verify exact signatures and header names against the
@@ -118,6 +119,15 @@ session IDs". A session id issued by the *legacy* handshake is how the legacy
 revision works and is reported as MCP102, not here. Source: the code mentions
 `Mcp-Session-Id`, `mcpSessionId`, or a bare `sessionId`, and shows no modern
 per-request handling beside it.
+
+**The warning form.** A collection named `…sessions` that is indexed or looked
+up by a `session_id`, `sessionID` or `SessionID` (`sessions[session_id]`,
+`self._sessions.get(&session_id)`, `sessions.Load(sessionID)`) is reported as
+MCP002 at **warning** severity, and only in a project that declares an MCP SDK
+dependency. Those names are ordinary in web code, so the shape is a reason to
+look and not proof. If the store's key comes from the MCP connection, treat it
+exactly like the critical form below. If it belongs to a web login or another
+non-MCP surface, there is nothing to migrate.
 
 **Telling real from noise.** A bare `sessionId` match is often an unrelated
 web-session variable. What matters is whether **server state is keyed by
@@ -249,9 +259,12 @@ issued specifically for them as the intended audience (RFC 8707).
 `@modelcontextprotocol/sdk`.
 
 **Why the package name is the signal.** `@modelcontextprotocol/sdk` *is* the v1
-line. Its last release is `1.30.0` and it speaks the pre-2026-07-28 protocol.
-There is no `2.x` of that package and there never will be — v2 shipped under
-new names on 2026-07-27.
+line. It is now in maintenance and still publishes 1.x releases (`1.32.3` on
+2026-12-17), so a recent version number does not mean the server is current.
+Every one of those releases implements the spec up to 2025-11-25. Its README
+says 2026-07-28 support is not planned for v1.x, and bug and security fixes are
+promised for at least six months after v2 shipped on 2026-07-27. There is no
+`2.x` of that package; v2 shipped under new names instead.
 
 **There is no single package to move to.** This is the part that trips people
 who read "upgrade to v2" and look for one dependency. The v1 package was
@@ -304,11 +317,9 @@ mismatch between things that appear identical. Check the lockfile, not just
 `package.json`.
 
 **Other languages.** Python has its own SDK rule, MCP009, because its v2
-migration keeps the `mcp` package name; Rust has MCP010 and Go has MCP011.
-**C# is not scanned at all** — `.cs` files are not read, so a source scan of a
-C# server reports nothing, and that clean result means nothing. Inspect its SDK
-constraints by hand, or probe it live. Do not apply the TypeScript
-package-rename story to it.
+migration keeps the `mcp` package name; Rust has MCP010, Go has MCP011 and C#
+has MCP012. Do not apply the TypeScript package-rename story to C#: its
+packages kept their names.
 
 ---
 
@@ -583,6 +594,39 @@ finds a `go.work` in the working directory or an ancestor, never below.
 Case 2 is also an argument from absence: it fires only when the stateless
 opt-in appears nowhere in the scanned source. A server that sets it somewhere
 the scan cannot reach — another module, a config path — is a false positive.
+
+---
+
+## MCP012 — C# MCP SDK on a pre-2026-07-28 line
+
+**Severity:** warning
+
+**What triggered it.** A `PackageReference` to `ModelContextProtocol`,
+`ModelContextProtocol.Core` or `ModelContextProtocol.AspNetCore` resolves to a
+0.x or 1.x version, either in the project file or, under central package
+management, in the nearest `Directory.Packages.props`. The finding names every
+such reference and points at the line that sets the version.
+
+**Why the major is the signal.** The C# SDK crossed the break at 2.0.0, on the
+same package names. `ModelContextProtocol.Core` 1.4.2, the last 1.x, does not
+contain the revision string `2026-07-28`; 2.0.0 does (checked in the package
+binaries on 2026-12-21). The SDK announcement shipped the C# beta of the
+revision as `2.0.0-preview.1`.
+
+**The fix.** Move all three packages to the same 2.x version; they are released
+together under one version number. Then build. According to the announcement, stable 1.x APIs keep working
+in v2. What breaks is confined to the deprecated `roots`, `sampling` and
+`logging` APIs, which are marked `[Obsolete]` with pointers to their
+replacements (see MCP003–MCP005), and to experimental APIs.
+
+**There is no transport switch to flip.** Unlike Go (MCP011, case 2), the
+announcement says the C# HTTP transport defaults to the stateless mode on
+upgrade.
+
+**What the scan cannot see.** `.cs` files are not grepped, so session state
+(MCP002) and capability use (MCP003–MCP005) in C# code are not checked. A
+version set through an MSBuild property such as `$(McpVersion)`, or a range
+that straddles 2.0, is left unreported rather than guessed.
 
 ---
 

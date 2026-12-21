@@ -62,6 +62,21 @@ const SIGNAL_PATTERNS: Record<string, RegExp> = {
   initialize: /InitializeRequest|oninitialized|on_initialized|notifications\/initialized|["']initialize["']|["']initialized["']/,
   sessionId:
     /[Mm]cp-[Ss]ession-[Ii]d|mcpSessionId|mcp_session_id|get_session_id|session_id_generator|stateless_http\s*=\s*False|\bsessionId\b/,
+  /**
+   * A collection of sessions looked up by a session id: the *shape* of session
+   * state, for the spellings `sessionId` above deliberately leaves out.
+   *
+   * Bare `session_id` and Go's `SessionID` / `sessionID` cannot be added to
+   * `sessionId` as plain alternates. Every Flask, Django and net/http cookie
+   * handler uses them, MCP002 is critical, and a `SessionID` tool argument is
+   * exactly what MCP002's own fix recommends. So this matches only an indexing
+   * or lookup of something named `…sessions` by such an id —
+   * `sessions[session_id]`, `self._sessions.get(&session_id)`,
+   * `sessions.Load(sessionID)` — and MCP002 reads it as a warning, and only in
+   * a project that depends on an MCP SDK. See issue #19.
+   */
+  sessionStore:
+    /\b\w*[sS]essions\s*(?:\.\s*(?:lock|read|write|unwrap)\s*\(\s*\)|\.await|\?)*\s*(?:\[\s*|\.\s*(?:get|get_mut|setdefault|pop|insert|remove|entry|contains_key|has|set|delete|Load|Store|LoadOrStore|LoadAndDelete|Delete)\s*\(\s*)&?(?:\w+\.)*(?:session_id|sessionID|SessionID)\b/,
   logging:
     /["']logging["']|LoggingLevel|LoggingMessageNotification|send_log_message|\b(?:ctx|context)\.(?:debug|info|warning|error|critical|log)\s*\(|\blogging\b\s*:\s*\{/,
   sampling:
@@ -355,7 +370,11 @@ export async function scanSource(
   }
 
   const go = await readGoModDependencies(dir, maxBytes, maxFiles);
-  const sdkDependencies = [...(await readCargoDependencies(dir, maxBytes)), ...go.deps];
+  const sdkDependencies = [
+    ...(await readCargoDependencies(dir, maxBytes)),
+    ...go.deps,
+    ...(await readCSharpDependencies(dir, maxBytes, maxFiles)),
+  ];
 
   // Go needs this feed more than any other ecosystem, because a modern Go
   // server usually spells nothing modern in its own source: the SDK answers
@@ -665,8 +684,9 @@ const MODERN_PACKAGES = [
 /**
  * Read what `package.json` says about which SDK line this project is on.
  *
- * `@modelcontextprotocol/sdk` *is* the v1 line — it tops out at 1.30.0 and
- * speaks the pre-2026-07-28 protocol. The v2 SDK ships under different names
+ * `@modelcontextprotocol/sdk` *is* the v1 line. It keeps shipping maintenance
+ * releases (1.32.3 as of 2026-12-17), and none of them speaks 2026-07-28, so no
+ * version number on it can mean "current". The v2 SDK ships under different names
  * entirely, so the presence of a dependency is the signal, not the number
  * after it — in both directions.
  */
@@ -1286,6 +1306,199 @@ const SAFE_READ_FLAGS =
  * `pipe.go` hung `mcpcheck --source`, and therefore the GitHub Action, with no
  * timeout anywhere above to break it.
  */
+// ── C#: MSBuild project files and central package management ─────────────
+
+/**
+ * NuGet packages of the official C# SDK, lower-cased (NuGet ids are
+ * case-insensitive).
+ *
+ * Verified 2026-12-21 against NuGet and the package binaries. The three are
+ * released together under one version. `ModelContextProtocol.Core` 1.4.2, the
+ * last 1.x, does not contain the string `2026-07-28`; 2.0.0 does, as did
+ * 2.0.0-preview.1, which the SDK announcement shipped as the C# beta of the
+ * revision. So the line is the major: 0.x and 1.x are legacy, 2.x is modern.
+ *
+ * Unlike Go there is no transport opt-in to check. The announcement says the
+ * C# HTTP transport defaults to the new stateless mode on upgrade.
+ */
+const CSHARP_MCP_PACKAGES = new Set([
+  "modelcontextprotocol",
+  "modelcontextprotocol.core",
+  "modelcontextprotocol.aspnetcore",
+]);
+
+function nugetMajor(version: string): number | null {
+  const m = version.trim().match(/^(\d+)(?:[.\-+*]|$)/);
+  return m ? Number.parseInt(m[1], 10) : null;
+}
+
+/**
+ * Which protocol era a NuGet version or version range resolves to.
+ *
+ * NuGet resolves a bare `1.4.2` to the *lowest* version that satisfies it, so
+ * a bare version is effectively a pin and is read by its major. A range is
+ * legacy only when its upper bound keeps it below 2.0, and modern only when
+ * its lower bound is 2 or more. Anything else, including an MSBuild property
+ * such as `$(McpVersion)` and a bare `*`, is `unknown`, and unknown reports
+ * nothing.
+ */
+export function classifyNuGetVersion(version: string): GoSdkLine {
+  const v = version.trim();
+  if (v === "" || v.includes("$(")) return "unknown";
+
+  const range = v.match(/^([[(])\s*([^,\])]*?)\s*(?:,\s*([^\])]*?)\s*)?([\])])$/);
+  if (range) {
+    const [, , lo, hi, close] = range;
+    if (hi === undefined) {
+      // `[1.4.2]` is an exact pin.
+      const major = nugetMajor(lo);
+      return major === null ? "unknown" : major >= 2 ? "modern" : "legacy";
+    }
+    const loMajor = lo ? nugetMajor(lo) : null;
+    if (loMajor !== null && loMajor >= 2) return "modern";
+    const hiMajor = hi ? nugetMajor(hi) : null;
+    if (hiMajor !== null) {
+      if (hiMajor < 2) return "legacy";
+      // `[1.0,2.0)` stops short of 2.0.0, and so of the revision.
+      if (close === ")" && /^2(?:\.0)*$/.test(hi)) return "legacy";
+    }
+    return "unknown";
+  }
+
+  const major = nugetMajor(v);
+  return major === null ? "unknown" : major >= 2 ? "modern" : "legacy";
+}
+
+interface MsBuildPackageEntry {
+  kind: "reference" | "version";
+  /** As written, case preserved. */
+  name: string;
+  /** `VersionOverride`, else `Version`, else a `<Version>` child; null if none. */
+  version: string | null;
+  line: number;
+}
+
+/**
+ * Read `PackageReference` and `PackageVersion` items from an MSBuild file.
+ *
+ * A regular expression and not an XML parser, as with every other manifest
+ * here. It reads both attribute orders, `Include` and `Update`, a `<Version>`
+ * child element, and drops `<!-- -->` comments first, keeping their newlines
+ * so line numbers still point at the right place.
+ */
+export function parseMsBuildPackages(content: string): MsBuildPackageEntry[] {
+  const text = content.replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, " "));
+  const out: MsBuildPackageEntry[] = [];
+  const tag = /<(PackageReference|PackageVersion)\b([^>]*?)(\/?)>/g;
+  for (let m = tag.exec(text); m !== null; m = tag.exec(text)) {
+    const attrs: Record<string, string> = {};
+    for (const a of m[2].matchAll(/([A-Za-z]+)\s*=\s*(["'])(.*?)\2/g)) {
+      attrs[a[1].toLowerCase()] = a[3];
+    }
+    const name = attrs.include ?? attrs.update;
+    if (!name) continue;
+    let version = attrs.versionoverride ?? attrs.version ?? null;
+    if (version === null && m[3] !== "/") {
+      const close = text.indexOf(`</${m[1]}>`, tag.lastIndex);
+      if (close !== -1) {
+        const child = text.slice(tag.lastIndex, close).match(/<Version>\s*([^<]*?)\s*<\/Version>/);
+        if (child) version = child[1];
+      }
+    }
+    out.push({
+      kind: m[1] === "PackageReference" ? "reference" : "version",
+      name,
+      version,
+      line: text.slice(0, m.index).split("\n").length,
+    });
+  }
+  return out;
+}
+
+function isMsBuildManifest(name: string): boolean {
+  return (
+    /\.(?:cs|fs|vb)proj$/i.test(name) ||
+    /^Directory\.(?:Packages|Build)\.props$/i.test(name)
+  );
+}
+
+/**
+ * The official C# SDK packages a repository references.
+ *
+ * A reference with no version of its own takes it from central package
+ * management: the nearest `Directory.Packages.props` at or above the project,
+ * which is how MSBuild finds it. The finding then points at that props line,
+ * because that is the line to change. A reference that resolves to nothing is
+ * kept as `unknown`, so it reports nothing.
+ */
+async function readCSharpDependencies(
+  dir: string,
+  maxBytes: number,
+  maxFiles: number,
+): Promise<SdkDependency[]> {
+  const files = await collectMatchingFiles(dir, isMsBuildManifest, maxFiles);
+  const parsed: { rel: string; entries: MsBuildPackageEntry[] }[] = [];
+  for (const file of files) {
+    const raw = await readIfSmallEnough(file, maxBytes);
+    if (raw === null) continue;
+    const rel = path.relative(dir, file).split(path.sep).join("/");
+    parsed.push({ rel, entries: parseMsBuildPackages(raw) });
+  }
+
+  /** Central versions by props directory ("" is the root), then package id. */
+  const central = new Map<string, Map<string, { version: string; manifest: string; line: number }>>();
+  for (const { rel, entries } of parsed) {
+    if (!/(^|\/)Directory\.Packages\.props$/i.test(rel)) continue;
+    const at = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
+    const versions = new Map<string, { version: string; manifest: string; line: number }>();
+    for (const e of entries) {
+      if (e.kind === "version" && e.version !== null) {
+        versions.set(e.name.toLowerCase(), { version: e.version, manifest: rel, line: e.line });
+      }
+    }
+    central.set(at, versions);
+  }
+
+  function centralVersion(projectRel: string, id: string) {
+    let at = projectRel.includes("/") ? projectRel.slice(0, projectRel.lastIndexOf("/")) : "";
+    for (;;) {
+      const props = central.get(at);
+      // MSBuild imports only the nearest props file, so stop at the first one.
+      if (props) return props.get(id) ?? null;
+      if (at === "") return null;
+      at = at.includes("/") ? at.slice(0, at.lastIndexOf("/")) : "";
+    }
+  }
+
+  const deps: SdkDependency[] = [];
+  const seen = new Set<string>();
+  for (const { rel, entries } of parsed) {
+    for (const e of entries) {
+      if (e.kind !== "reference") continue;
+      const id = e.name.toLowerCase();
+      if (!CSHARP_MCP_PACKAGES.has(id)) continue;
+      const resolved =
+        e.version !== null
+          ? { version: e.version, manifest: rel, line: e.line }
+          : centralVersion(rel, id);
+      const dep: SdkDependency = {
+        ecosystem: "nuget",
+        name: e.name,
+        constraint: resolved?.version ?? "",
+        manifest: resolved?.manifest ?? rel,
+        line: resolved?.line ?? e.line,
+        sdkLine: resolved ? classifyNuGetVersion(resolved.version) : "unknown",
+      };
+      // Ten projects sharing one central version are one line to change.
+      const key = `${dep.manifest}:${dep.line}:${id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      deps.push(dep);
+    }
+  }
+  return deps;
+}
+
 async function readIfSmallEnough(
   file: string,
   maxBytes: number,

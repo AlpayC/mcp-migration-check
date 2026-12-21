@@ -27,7 +27,11 @@ var SPEC = {
   // MCP011 cites that as its specRef. These two are the version-pinned package
   // pages it carries as supporting references.
   goSdk: "https://pkg.go.dev/github.com/modelcontextprotocol/go-sdk@v1.7.0/mcp",
-  markThreeLabsMcpGo: "https://pkg.go.dev/github.com/mark3labs/mcp-go@v1.0.0/mcp"
+  markThreeLabsMcpGo: "https://pkg.go.dev/github.com/mark3labs/mcp-go@v1.0.0/mcp",
+  // C#: the SDK repo and the package. The SDK announcement (`SPEC.sdk`) is
+  // what names 2.0.0 as the C# line for the revision, so MCP012 cites that.
+  csharpSdk: "https://github.com/modelcontextprotocol/csharp-sdk",
+  csharpSdkPackage: "https://www.nuget.org/packages/ModelContextProtocol"
 };
 var SPEC_VERIFIED_AT = {
   [SPEC.transport]: "2026-08-23",
@@ -51,7 +55,10 @@ var SPEC_VERIFIED_AT = {
   // package pages are version-pinned, so they cannot drift the way a moving
   // `@latest` page would.
   [SPEC.goSdk]: "2026-09-03",
-  [SPEC.markThreeLabsMcpGo]: "2026-09-03"
+  [SPEC.markThreeLabsMcpGo]: "2026-09-03",
+  // Read with NuGet's version index and the 1.4.2 and 2.0.0 package binaries.
+  [SPEC.csharpSdk]: "2026-12-21",
+  [SPEC.csharpSdkPackage]: "2026-12-21"
 };
 var rulesVerifiedAt = Object.values(SPEC_VERIFIED_AT).sort()[0];
 function goSdkUnclassifiable(ctx, match) {
@@ -61,6 +68,11 @@ function goSdkUnclassifiable(ctx, match) {
     (d) => d.ecosystem === "go" && d.manifest === owner
   );
   return deps.length > 0 && deps.every((d) => d.sdkLine === "unknown");
+}
+function dependsOnMcpSdk(ctx) {
+  const src = ctx.source;
+  if (!src) return false;
+  return src.sdkVersion !== null || (src.pythonSdkRequirements?.length ?? 0) > 0 || (src.sdkDependencies ?? []).some((d) => !d.indirect);
 }
 function firstMatch(ctx, signal) {
   return ctx.source?.matches[signal]?.[0];
@@ -192,7 +204,21 @@ var rules = [
       const src = ctx.source?.matches.sessionId?.find(
         (m) => !servesModern(ctx, m.file) && !goSdkUnclassifiable(ctx, m)
       );
-      if (!live && !src) return null;
+      if (!live && !src) {
+        const store = dependsOnMcpSdk(ctx) ? ctx.source?.matches.sessionStore?.find(
+          (m) => !servesModern(ctx, m.file) && !goSdkUnclassifiable(ctx, m)
+        ) : void 0;
+        if (!store) return null;
+        return {
+          ruleId: "MCP002",
+          title: "Session state on the modern surface",
+          severity: "warning",
+          detail: "Source keeps a `sessions` collection keyed by a session id, in a project that depends on an MCP SDK, and shows no modern per-request handling beside it. If that store backs the MCP transport, it is the hazard this rule exists for: state held on one instance, which breaks once requests no longer return to it. If it belongs to something else, such as a web login, it is not a migration problem.",
+          fix: "Check what the store is keyed by. If the key comes from the MCP connection, make the modern path stateless: mint an explicit handle and take it back as an ordinary tool argument, or move the state to a store every instance can reach. If the key belongs to an unrelated web session, no change is needed.",
+          specRef: SPEC.transport,
+          location: loc(store)
+        };
+      }
       return {
         ruleId: "MCP002",
         title: "Session state on the modern surface",
@@ -280,7 +306,7 @@ var rules = [
         ruleId: "MCP007",
         title: "TypeScript SDK still on the v1 line",
         severity: "warning",
-        detail: `package.json depends on @modelcontextprotocol/sdk (${v}). That package is the v1 line \u2014 it stops at 1.30.0 and speaks the pre-2026-07-28 protocol. v2 shipped under new names instead: @modelcontextprotocol/server and @modelcontextprotocol/client.`,
+        detail: `package.json depends on @modelcontextprotocol/sdk (${v}). That package is the v1 maintenance line: it still ships bug-fix releases, but every one of them speaks the pre-2026-07-28 protocol, and support for 2026-07-28 is not planned there. Its fixes are only promised until six months after v2 shipped on 2026-07-27. v2 shipped under new names instead: @modelcontextprotocol/server and @modelcontextprotocol/client.`,
         fix: "There is no single v2 package to move to \u2014 pick by role. A server needs @modelcontextprotocol/server; a client needs @modelcontextprotocol/client; something that is both needs both. Add @modelcontextprotocol/core either way, plus the express/fastify/hono adapter for your HTTP layer. Then run `npx @modelcontextprotocol/codemod@latest v1-to-v2 .` on a clean working tree for the mechanical renames and fix what it leaves behind. Note v2 requires Zod 4.",
         specRef: SPEC.sdk,
         location: "package.json"
@@ -448,6 +474,30 @@ var rules = [
         specRef: SPEC.sdk,
         references: [SPEC.goSdk, SPEC.markThreeLabsMcpGo],
         location: hits[0].location
+      };
+    }
+  },
+  {
+    id: "MCP012",
+    title: "C# MCP SDK on a pre-2026-07-28 line",
+    severity: "warning",
+    specRef: SPEC.sdk,
+    references: [SPEC.csharpSdk, SPEC.csharpSdkPackage],
+    evaluate(ctx) {
+      const legacy = (ctx.source?.sdkDependencies ?? []).filter(
+        (d) => d.ecosystem === "nuget" && d.sdkLine === "legacy"
+      );
+      if (legacy.length === 0) return null;
+      const named = legacy.map((d) => `${d.name} ${clamp(d.constraint)} (${d.manifest}:${d.line})`).join(", ");
+      return {
+        ruleId: "MCP012",
+        title: "C# MCP SDK on a pre-2026-07-28 line",
+        severity: "warning",
+        detail: `The project references the C# SDK below 2.0: ${named}. The ModelContextProtocol packages speak 2026-07-28 from 2.0.0; every 0.x and 1.x release speaks an earlier revision.`,
+        fix: "Move every ModelContextProtocol package to the same 2.x version (ModelContextProtocol, .Core and .AspNetCore are released together). Stable 1.x APIs keep working in v2, and the SDK announcement says its HTTP transport defaults to the stateless mode the revision requires. What breaks is the deprecated roots, sampling and logging APIs, now marked [Obsolete] with pointers to their replacements: build, then work through those warnings.",
+        specRef: SPEC.sdk,
+        references: [SPEC.csharpSdk, SPEC.csharpSdkPackage],
+        location: `${legacy[0].manifest}:${legacy[0].line}`
       };
     }
   },
@@ -838,6 +888,20 @@ var IGNORED_DIRS = /* @__PURE__ */ new Set([
 var SIGNAL_PATTERNS = {
   initialize: /InitializeRequest|oninitialized|on_initialized|notifications\/initialized|["']initialize["']|["']initialized["']/,
   sessionId: /[Mm]cp-[Ss]ession-[Ii]d|mcpSessionId|mcp_session_id|get_session_id|session_id_generator|stateless_http\s*=\s*False|\bsessionId\b/,
+  /**
+   * A collection of sessions looked up by a session id: the *shape* of session
+   * state, for the spellings `sessionId` above deliberately leaves out.
+   *
+   * Bare `session_id` and Go's `SessionID` / `sessionID` cannot be added to
+   * `sessionId` as plain alternates. Every Flask, Django and net/http cookie
+   * handler uses them, MCP002 is critical, and a `SessionID` tool argument is
+   * exactly what MCP002's own fix recommends. So this matches only an indexing
+   * or lookup of something named `…sessions` by such an id —
+   * `sessions[session_id]`, `self._sessions.get(&session_id)`,
+   * `sessions.Load(sessionID)` — and MCP002 reads it as a warning, and only in
+   * a project that depends on an MCP SDK. See issue #19.
+   */
+  sessionStore: /\b\w*[sS]essions\s*(?:\.\s*(?:lock|read|write|unwrap)\s*\(\s*\)|\.await|\?)*\s*(?:\[\s*|\.\s*(?:get|get_mut|setdefault|pop|insert|remove|entry|contains_key|has|set|delete|Load|Store|LoadOrStore|LoadAndDelete|Delete)\s*\(\s*)&?(?:\w+\.)*(?:session_id|sessionID|SessionID)\b/,
   logging: /["']logging["']|LoggingLevel|LoggingMessageNotification|send_log_message|\b(?:ctx|context)\.(?:debug|info|warning|error|critical|log)\s*\(|\blogging\b\s*:\s*\{/,
   sampling: /["']sampling["']|createMessage|create_message|SamplingMessage|\bsampling\b\s*:\s*\{/,
   roots: /["']roots["']|ListRootsRequest|RootsCapability|list_roots|\broots\b\s*:\s*\{/,
@@ -992,7 +1056,11 @@ async function scanSource(dir, opts = {}) {
     });
   }
   const go = await readGoModDependencies(dir, maxBytes, maxFiles);
-  const sdkDependencies = [...await readCargoDependencies(dir, maxBytes), ...go.deps];
+  const sdkDependencies = [
+    ...await readCargoDependencies(dir, maxBytes),
+    ...go.deps,
+    ...await readCSharpDependencies(dir, maxBytes, maxFiles)
+  ];
   for (const dep of sdkDependencies) {
     if (dep.ecosystem !== "go" || dep.sdkLine !== "modern") continue;
     if (dep.indirect || dep.replaced) continue;
@@ -1516,6 +1584,122 @@ async function readGoModDependencies(dir, maxBytes, maxFiles) {
   return { deps, manifests };
 }
 var SAFE_READ_FLAGS = constants.O_RDONLY | (typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0) | (typeof constants.O_NONBLOCK === "number" ? constants.O_NONBLOCK : 0);
+var CSHARP_MCP_PACKAGES = /* @__PURE__ */ new Set([
+  "modelcontextprotocol",
+  "modelcontextprotocol.core",
+  "modelcontextprotocol.aspnetcore"
+]);
+function nugetMajor(version) {
+  const m = version.trim().match(/^(\d+)(?:[.\-+*]|$)/);
+  return m ? Number.parseInt(m[1], 10) : null;
+}
+function classifyNuGetVersion(version) {
+  const v = version.trim();
+  if (v === "" || v.includes("$(")) return "unknown";
+  const range = v.match(/^([[(])\s*([^,\])]*?)\s*(?:,\s*([^\])]*?)\s*)?([\])])$/);
+  if (range) {
+    const [, , lo, hi, close] = range;
+    if (hi === void 0) {
+      const major2 = nugetMajor(lo);
+      return major2 === null ? "unknown" : major2 >= 2 ? "modern" : "legacy";
+    }
+    const loMajor = lo ? nugetMajor(lo) : null;
+    if (loMajor !== null && loMajor >= 2) return "modern";
+    const hiMajor = hi ? nugetMajor(hi) : null;
+    if (hiMajor !== null) {
+      if (hiMajor < 2) return "legacy";
+      if (close === ")" && /^2(?:\.0)*$/.test(hi)) return "legacy";
+    }
+    return "unknown";
+  }
+  const major = nugetMajor(v);
+  return major === null ? "unknown" : major >= 2 ? "modern" : "legacy";
+}
+function parseMsBuildPackages(content) {
+  const text = content.replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, " "));
+  const out = [];
+  const tag = /<(PackageReference|PackageVersion)\b([^>]*?)(\/?)>/g;
+  for (let m = tag.exec(text); m !== null; m = tag.exec(text)) {
+    const attrs = {};
+    for (const a of m[2].matchAll(/([A-Za-z]+)\s*=\s*(["'])(.*?)\2/g)) {
+      attrs[a[1].toLowerCase()] = a[3];
+    }
+    const name = attrs.include ?? attrs.update;
+    if (!name) continue;
+    let version = attrs.versionoverride ?? attrs.version ?? null;
+    if (version === null && m[3] !== "/") {
+      const close = text.indexOf(`</${m[1]}>`, tag.lastIndex);
+      if (close !== -1) {
+        const child = text.slice(tag.lastIndex, close).match(/<Version>\s*([^<]*?)\s*<\/Version>/);
+        if (child) version = child[1];
+      }
+    }
+    out.push({
+      kind: m[1] === "PackageReference" ? "reference" : "version",
+      name,
+      version,
+      line: text.slice(0, m.index).split("\n").length
+    });
+  }
+  return out;
+}
+function isMsBuildManifest(name) {
+  return /\.(?:cs|fs|vb)proj$/i.test(name) || /^Directory\.(?:Packages|Build)\.props$/i.test(name);
+}
+async function readCSharpDependencies(dir, maxBytes, maxFiles) {
+  const files = await collectMatchingFiles(dir, isMsBuildManifest, maxFiles);
+  const parsed = [];
+  for (const file of files) {
+    const raw = await readIfSmallEnough(file, maxBytes);
+    if (raw === null) continue;
+    const rel = path.relative(dir, file).split(path.sep).join("/");
+    parsed.push({ rel, entries: parseMsBuildPackages(raw) });
+  }
+  const central = /* @__PURE__ */ new Map();
+  for (const { rel, entries } of parsed) {
+    if (!/(^|\/)Directory\.Packages\.props$/i.test(rel)) continue;
+    const at = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
+    const versions = /* @__PURE__ */ new Map();
+    for (const e of entries) {
+      if (e.kind === "version" && e.version !== null) {
+        versions.set(e.name.toLowerCase(), { version: e.version, manifest: rel, line: e.line });
+      }
+    }
+    central.set(at, versions);
+  }
+  function centralVersion(projectRel, id) {
+    let at = projectRel.includes("/") ? projectRel.slice(0, projectRel.lastIndexOf("/")) : "";
+    for (; ; ) {
+      const props = central.get(at);
+      if (props) return props.get(id) ?? null;
+      if (at === "") return null;
+      at = at.includes("/") ? at.slice(0, at.lastIndexOf("/")) : "";
+    }
+  }
+  const deps = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const { rel, entries } of parsed) {
+    for (const e of entries) {
+      if (e.kind !== "reference") continue;
+      const id = e.name.toLowerCase();
+      if (!CSHARP_MCP_PACKAGES.has(id)) continue;
+      const resolved = e.version !== null ? { version: e.version, manifest: rel, line: e.line } : centralVersion(rel, id);
+      const dep = {
+        ecosystem: "nuget",
+        name: e.name,
+        constraint: resolved?.version ?? "",
+        manifest: resolved?.manifest ?? rel,
+        line: resolved?.line ?? e.line,
+        sdkLine: resolved ? classifyNuGetVersion(resolved.version) : "unknown"
+      };
+      const key = `${dep.manifest}:${dep.line}:${id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      deps.push(dep);
+    }
+  }
+  return deps;
+}
 async function readIfSmallEnough(file, maxBytes) {
   let handle;
   try {

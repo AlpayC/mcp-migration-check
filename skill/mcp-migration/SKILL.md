@@ -23,7 +23,8 @@ checker looks for break existing servers:
 3. **`logging`, `sampling`, and `roots` are deprecated** — still functional, with
    a twelve-month minimum window, but new implementations should not adopt them.
 4. **The TypeScript SDK moved to v2 under new package names.**
-   `@modelcontextprotocol/sdk` is the v1 line and stops at 1.30.0. v2 ships as
+   `@modelcontextprotocol/sdk` is the v1 maintenance line: it still gets 1.x
+   bug-fix releases, but none of them speaks 2026-07-28. v2 ships as
    `@modelcontextprotocol/server` + `@modelcontextprotocol/client` (plus
    `/core` and an `/express`, `/fastify` or `/hono` adapter).
 5. **The Python SDK moved to v2 under the same package name.** The official
@@ -59,8 +60,10 @@ rename, when the project is Go — which is the next thing on this list.
    Left unset, clients negotiate down to 2025-11-25. A stdio server needs no
    such flag.
 
-C# moved differently again — a 2.x major of the `ModelContextProtocol`
-packages. Check the actual package before advising a version.
+C# moved differently again: a 2.x major of the `ModelContextProtocol`
+packages, with no rename, and MCP012 reads it from the project files. The scan
+does not grep `.cs` source, so a clean C# result covers the SDK line only. Check
+session handling and deprecated capabilities by hand or with a live probe.
 
 Work in this order: diagnose, triage, remediate, re-verify. The diagnosis step
 is scripted so it gives the same answer every time — resist the urge to skip it
@@ -91,7 +94,7 @@ running. They see different things and neither is a superset of the other:
 | | Source scan | Live probe |
 |---|---|---|
 | Sees | code, `package.json`, Python manifests, `Cargo.toml`, `go.mod`, `file:line` | both protocol eras, headers, advertised capabilities, OAuth posture |
-| Finds | MCP001–005, **MCP007/MCP009/MCP010/MCP011** (SDK lines) | MCP001–006, **MCP008**, MCP101/102 |
+| Finds | MCP001–005, **MCP007/MCP009/MCP010/MCP011/MCP012** (SDK lines) | MCP001–006, **MCP008**, MCP101/102 |
 | Needs | a checkout | a reachable endpoint |
 
 Exit codes: `0` no critical findings · `1` at least one critical · `2`
@@ -132,7 +135,7 @@ Sequence matters. Do it in this order, because later steps depend on earlier
 ones:
 
 1. **The SDK finding first** — MCP007 for TypeScript, MCP009 for Python, MCP010
-   for Rust, MCP011 for Go. Doing
+   for Rust, MCP011 for Go, MCP012 for C#. Doing
    this before the code changes means you refactor against the API you are
    going to keep, instead of refactoring twice. For MCP007, move to the v2
    packages and run the TypeScript codemod. For MCP009, move `mcp` to 2.x and

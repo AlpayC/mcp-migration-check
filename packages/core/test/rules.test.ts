@@ -188,6 +188,47 @@ test("MCP002 stays quiet on a source sessionId match beside modern handling", ()
   assert.ok(!ids({ source: ctx }).includes("MCP002"));
 });
 
+// ── MCP002's weaker arm: a sessions collection keyed by a session id (#19) ──
+
+function sessionStore(): SourceContext {
+  return source("sessionStore", {
+    file: "server.py",
+    line: 5,
+    text: "return sessions.setdefault(session_id, {})",
+  });
+}
+
+test("MCP002 warns on a session store keyed by session_id in an MCP project", () => {
+  const ctx = sessionStore();
+  ctx.pythonSdkRequirements = [pythonRequirement("legacy", ">=1.28,<2")];
+  const f = evaluate({ source: ctx }).find((x) => x.ruleId === "MCP002");
+  assert.ok(f, "a bare session_id store used to grade A");
+  assert.equal(f.severity, "warning", "the bare spellings are too common for a critical");
+  assert.equal(f.location, "server.py:5");
+});
+
+test("MCP002 ignores a session store in a project with no MCP SDK", () => {
+  // The Flask login store. Nothing here says MCP, so the scan has no opinion.
+  assert.ok(!ids({ source: sessionStore() }).includes("MCP002"));
+});
+
+test("MCP002 ignores a session store beside modern handling", () => {
+  const ctx = sessionStore();
+  ctx.pythonSdkRequirements = [pythonRequirement("modern", ">=2,<3")];
+  ctx.matches.modernEra = [{ file: "server.py", line: 1, text: "from mcp.server import MCPServer" }];
+  assert.ok(!ids({ source: ctx }).includes("MCP002"));
+});
+
+test("MCP002 stays critical when a sessionId match is there too", () => {
+  const ctx = sessionStore();
+  ctx.sdkVersion = "^1.32.3";
+  ctx.matches.sessionId = [{ file: "src/index.ts", line: 9, text: "mcpSessionId" }];
+  const f = evaluate({ source: ctx }).find((x) => x.ruleId === "MCP002");
+  assert.ok(f);
+  assert.equal(f.severity, "critical");
+  assert.equal(f.location, "src/index.ts:9");
+});
+
 test("MCP008 fires when a modern server does not implement server/discover", () => {
   const findings = evaluate({
     live: dualEra({ discoverImplemented: false, modernRequestsServed: true }),
@@ -655,10 +696,11 @@ test("an info finding costs no points, so compatibility cannot lower a grade", (
 });
 
 test("MCP007 fires on any @modelcontextprotocol/sdk dependency", () => {
-  // That package name IS the v1 line: it stops at 1.30.0 and speaks the
-  // pre-2026-07-28 protocol. v2 shipped as @modelcontextprotocol/server and
-  // @modelcontextprotocol/client instead, so the package name is the signal.
-  for (const version of ["^1.17.0", "1.30.0", "~1.0.0", "^1"]) {
+  // That package name IS the v1 line. It still ships maintenance releases
+  // (1.32.3 on 2026-12-17), all of them on the pre-2026-07-28 protocol. v2
+  // shipped as @modelcontextprotocol/server and @modelcontextprotocol/client
+  // instead, so the package name is the signal and the number is not.
+  for (const version of ["^1.17.0", "1.30.0", "^1.32.3", "~1.0.0", "^1"]) {
     const findings = evaluate({ source: withSdk(version) });
     const f = findings.find((x) => x.ruleId === "MCP007");
     assert.ok(f, `MCP007 should fire for ${version}`);

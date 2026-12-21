@@ -54,6 +54,10 @@ const SPEC = {
   // pages it carries as supporting references.
   goSdk: "https://pkg.go.dev/github.com/modelcontextprotocol/go-sdk@v1.7.0/mcp",
   markThreeLabsMcpGo: "https://pkg.go.dev/github.com/mark3labs/mcp-go@v1.0.0/mcp",
+  // C#: the SDK repo and the package. The SDK announcement (`SPEC.sdk`) is
+  // what names 2.0.0 as the C# line for the revision, so MCP012 cites that.
+  csharpSdk: "https://github.com/modelcontextprotocol/csharp-sdk",
+  csharpSdkPackage: "https://www.nuget.org/packages/ModelContextProtocol",
 } as const;
 
 /**
@@ -92,6 +96,9 @@ export const SPEC_VERIFIED_AT: Record<string, string> = {
   // `@latest` page would.
   [SPEC.goSdk]: "2026-09-03",
   [SPEC.markThreeLabsMcpGo]: "2026-09-03",
+  // Read with NuGet's version index and the 1.4.2 and 2.0.0 package binaries.
+  [SPEC.csharpSdk]: "2026-12-21",
+  [SPEC.csharpSdkPackage]: "2026-12-21",
 };
 
 /** The oldest citation date — what a report should quote, not the newest. */
@@ -115,6 +122,23 @@ function goSdkUnclassifiable(ctx: RuleContext, match: SourceMatch): boolean {
     (d) => d.ecosystem === "go" && d.manifest === owner,
   );
   return deps.length > 0 && deps.every((d) => d.sdkLine === "unknown");
+}
+
+/**
+ * Whether the scanned project declares a direct dependency on any MCP SDK.
+ *
+ * The gate for signals too common to mean anything on their own. A
+ * `sessions[session_id]` in a repository with no MCP dependency is a web app,
+ * and the scan has no business grading it.
+ */
+function dependsOnMcpSdk(ctx: RuleContext): boolean {
+  const src = ctx.source;
+  if (!src) return false;
+  return (
+    src.sdkVersion !== null ||
+    (src.pythonSdkRequirements?.length ?? 0) > 0 ||
+    (src.sdkDependencies ?? []).some((d) => !d.indirect)
+  );
 }
 
 /** Pick the first source match for a signal, if any, for location reporting. */
@@ -391,7 +415,29 @@ export const rules: Rule[] = [
       const src = ctx.source?.matches.sessionId?.find(
         (m) => !servesModern(ctx, m.file) && !goSdkUnclassifiable(ctx, m),
       );
-      if (!live && !src) return null;
+
+      // The weaker arm: a `sessions` collection keyed by a `session_id` or
+      // `SessionID`. Those names are ordinary in web code, so this costs a
+      // warning rather than a critical, and needs a declared MCP SDK before it
+      // speaks at all. A Flask login store is not an MCP server's problem.
+      if (!live && !src) {
+        const store = dependsOnMcpSdk(ctx)
+          ? ctx.source?.matches.sessionStore?.find(
+              (m) => !servesModern(ctx, m.file) && !goSdkUnclassifiable(ctx, m),
+            )
+          : undefined;
+        if (!store) return null;
+        return {
+          ruleId: "MCP002",
+          title: "Session state on the modern surface",
+          severity: "warning",
+          detail:
+            "Source keeps a `sessions` collection keyed by a session id, in a project that depends on an MCP SDK, and shows no modern per-request handling beside it. If that store backs the MCP transport, it is the hazard this rule exists for: state held on one instance, which breaks once requests no longer return to it. If it belongs to something else, such as a web login, it is not a migration problem.",
+          fix: "Check what the store is keyed by. If the key comes from the MCP connection, make the modern path stateless: mint an explicit handle and take it back as an ordinary tool argument, or move the state to a store every instance can reach. If the key belongs to an unrelated web session, no change is needed.",
+          specRef: SPEC.transport,
+          location: loc(store),
+        };
+      }
 
       return {
         ruleId: "MCP002",
@@ -488,7 +534,7 @@ export const rules: Rule[] = [
         ruleId: "MCP007",
         title: "TypeScript SDK still on the v1 line",
         severity: "warning",
-        detail: `package.json depends on @modelcontextprotocol/sdk (${v}). That package is the v1 line — it stops at 1.30.0 and speaks the pre-2026-07-28 protocol. v2 shipped under new names instead: @modelcontextprotocol/server and @modelcontextprotocol/client.`,
+        detail: `package.json depends on @modelcontextprotocol/sdk (${v}). That package is the v1 maintenance line: it still ships bug-fix releases, but every one of them speaks the pre-2026-07-28 protocol, and support for 2026-07-28 is not planned there. Its fixes are only promised until six months after v2 shipped on 2026-07-27. v2 shipped under new names instead: @modelcontextprotocol/server and @modelcontextprotocol/client.`,
         fix: "There is no single v2 package to move to — pick by role. A server needs @modelcontextprotocol/server; a client needs @modelcontextprotocol/client; something that is both needs both. Add @modelcontextprotocol/core either way, plus the express/fastify/hono adapter for your HTTP layer. Then run `npx @modelcontextprotocol/codemod@latest v1-to-v2 .` on a clean working tree for the mechanical renames and fix what it leaves behind. Note v2 requires Zod 4.",
         specRef: SPEC.sdk,
         location: "package.json",
@@ -734,6 +780,35 @@ export const rules: Rule[] = [
         specRef: SPEC.sdk,
         references: [SPEC.goSdk, SPEC.markThreeLabsMcpGo],
         location: hits[0].location,
+      };
+    },
+  },
+
+  {
+    id: "MCP012",
+    title: "C# MCP SDK on a pre-2026-07-28 line",
+    severity: "warning",
+    specRef: SPEC.sdk,
+    references: [SPEC.csharpSdk, SPEC.csharpSdkPackage],
+    evaluate(ctx): Finding | null {
+      const legacy = (ctx.source?.sdkDependencies ?? []).filter(
+        (d) => d.ecosystem === "nuget" && d.sdkLine === "legacy",
+      );
+      if (legacy.length === 0) return null;
+      // Every reference is named, as in MCP010 and MCP011: reporting only the
+      // first hides the rest until it is fixed.
+      const named = legacy
+        .map((d) => `${d.name} ${clamp(d.constraint)} (${d.manifest}:${d.line})`)
+        .join(", ");
+      return {
+        ruleId: "MCP012",
+        title: "C# MCP SDK on a pre-2026-07-28 line",
+        severity: "warning",
+        detail: `The project references the C# SDK below 2.0: ${named}. The ModelContextProtocol packages speak 2026-07-28 from 2.0.0; every 0.x and 1.x release speaks an earlier revision.`,
+        fix: "Move every ModelContextProtocol package to the same 2.x version (ModelContextProtocol, .Core and .AspNetCore are released together). Stable 1.x APIs keep working in v2, and the SDK announcement says its HTTP transport defaults to the stateless mode the revision requires. What breaks is the deprecated roots, sampling and logging APIs, now marked [Obsolete] with pointers to their replacements: build, then work through those warnings.",
+        specRef: SPEC.sdk,
+        references: [SPEC.csharpSdk, SPEC.csharpSdkPackage],
+        location: `${legacy[0].manifest}:${legacy[0].line}`,
       };
     },
   },
