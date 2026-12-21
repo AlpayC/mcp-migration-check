@@ -62,6 +62,21 @@ const SIGNAL_PATTERNS: Record<string, RegExp> = {
   initialize: /InitializeRequest|oninitialized|on_initialized|notifications\/initialized|["']initialize["']|["']initialized["']/,
   sessionId:
     /[Mm]cp-[Ss]ession-[Ii]d|mcpSessionId|mcp_session_id|get_session_id|session_id_generator|stateless_http\s*=\s*False|\bsessionId\b/,
+  /**
+   * A collection of sessions looked up by a session id: the *shape* of session
+   * state, for the spellings `sessionId` above deliberately leaves out.
+   *
+   * Bare `session_id` and Go's `SessionID` / `sessionID` cannot be added to
+   * `sessionId` as plain alternates. Every Flask, Django and net/http cookie
+   * handler uses them, MCP002 is critical, and a `SessionID` tool argument is
+   * exactly what MCP002's own fix recommends. So this matches only an indexing
+   * or lookup of something named `…sessions` by such an id —
+   * `sessions[session_id]`, `self._sessions.get(&session_id)`,
+   * `sessions.Load(sessionID)` — and MCP002 reads it as a warning, and only in
+   * a project that depends on an MCP SDK. See issue #19.
+   */
+  sessionStore:
+    /\b\w*[sS]essions\s*(?:\.\s*(?:lock|read|write|unwrap)\s*\(\s*\)|\.await|\?)*\s*(?:\[\s*|\.\s*(?:get|get_mut|setdefault|pop|insert|remove|entry|contains_key|has|set|delete|Load|Store|LoadOrStore|LoadAndDelete|Delete)\s*\(\s*)&?(?:\w+\.)*(?:session_id|sessionID|SessionID)\b/,
   logging:
     /["']logging["']|LoggingLevel|LoggingMessageNotification|send_log_message|\b(?:ctx|context)\.(?:debug|info|warning|error|critical|log)\s*\(|\blogging\b\s*:\s*\{/,
   sampling:

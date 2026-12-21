@@ -119,6 +119,15 @@ revision works and is reported as MCP102, not here. Source: the code mentions
 `Mcp-Session-Id`, `mcpSessionId`, or a bare `sessionId`, and shows no modern
 per-request handling beside it.
 
+**The warning form.** A collection named `…sessions` that is indexed or looked
+up by a `session_id`, `sessionID` or `SessionID` (`sessions[session_id]`,
+`self._sessions.get(&session_id)`, `sessions.Load(sessionID)`) is reported as
+MCP002 at **warning** severity, and only in a project that declares an MCP SDK
+dependency. Those names are ordinary in web code, so the shape is a reason to
+look and not proof. If the store's key comes from the MCP connection, treat it
+exactly like the critical form below. If it belongs to a web login or another
+non-MCP surface, there is nothing to migrate.
+
 **Telling real from noise.** A bare `sessionId` match is often an unrelated
 web-session variable. What matters is whether **server state is keyed by
 something derived from the connection**. Grep more widely than the checker does:

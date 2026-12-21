@@ -15,6 +15,7 @@ import {
   parsePythonSdkRequirements,
   scanSource,
 } from "../src/scan";
+import { evaluate } from "../src/engine";
 
 test("classifies only Python SDK constraints that force one major line", () => {
   const cases = [
@@ -1149,4 +1150,99 @@ test("a go.work below a module does not govern it", async () => {
 test("parseGoWork reads a quoted use path containing a space", () => {
   const work = parseGoWork('go 1.25.0\nuse "./my svc"\n');
   assert.deepEqual(work.uses, ["./my svc"]);
+});
+
+// ── issue #19: session state under the spellings `sessionId` leaves out ──
+
+async function mcp002In(files: Record<string, string>) {
+  let found: ReturnType<typeof evaluate>[number] | undefined;
+  await withTempDir(async (dir) => {
+    for (const [name, body] of Object.entries(files)) {
+      await fs.mkdir(path.dirname(path.join(dir, name)), { recursive: true });
+      await fs.writeFile(path.join(dir, name), body);
+    }
+    found = evaluate({ source: await scanSource(dir) }).find((f) => f.ruleId === "MCP002");
+  });
+  return found;
+}
+
+test("a Python server keyed by a bare session_id is no longer an A", async () => {
+  const f = await mcp002In({
+    "pyproject.toml": '[project]\nname = "x"\ndependencies = ["mcp>=1.28,<2"]\n',
+    "server.py": [
+      "sessions = {}",
+      "",
+      "def handle(request):",
+      '    session_id = request.headers.get("x-session")',
+      "    return sessions.setdefault(session_id, {})",
+      "",
+    ].join("\n"),
+  });
+  assert.ok(f, "the example from #19 graded A (100/100)");
+  assert.equal(f.severity, "warning");
+  assert.equal(f.location, "server.py:5");
+});
+
+test("a Go server keyed by sessionID is no longer an A", async () => {
+  const f = await mcp002In({
+    "go.mod": `module example.com/x\n\nrequire ${GO_SDK} v1.6.1\n`,
+    "main.go": [
+      "package main",
+      "",
+      "var sessions = map[string]*Session{}",
+      "",
+      "func handle(sessionID string) *Session {",
+      "\treturn sessions[sessionID]",
+      "}",
+      "",
+    ].join("\n"),
+  });
+  assert.ok(f, "the Go example from #19 graded A (100/100)");
+  assert.equal(f.severity, "warning");
+  assert.equal(f.location, "main.go:6");
+});
+
+test("a Flask login store with no MCP dependency stays quiet", async () => {
+  const f = await mcp002In({
+    "requirements.txt": "flask>=3\n",
+    "app.py": [
+      "from flask import request",
+      "sessions = {}",
+      "def me():",
+      '    session_id = request.cookies["sid"]',
+      "    return sessions[session_id]",
+      "",
+    ].join("\n"),
+  });
+  assert.equal(f, undefined, "a web login is not an MCP server's problem");
+});
+
+test("a SessionID tool argument is not mistaken for a session store", async () => {
+  // MCP002's own fix tells servers to take state back as a tool argument, so
+  // the name alone must never match.
+  const f = await mcp002In({
+    "go.mod": `module example.com/x\n\nrequire ${GO_SDK} v1.6.1\n`,
+    "main.go": [
+      "package main",
+      "",
+      "type Args struct {",
+      '\tSessionID string `json:"session_id"`',
+      "}",
+      "",
+      "func handle(a Args) string { return a.SessionID }",
+      "",
+    ].join("\n"),
+  });
+  assert.equal(f, undefined);
+});
+
+test("the session-store signal reads Rust's lock-and-get chain", async () => {
+  await withTempDir(async (dir) => {
+    await fs.writeFile(
+      path.join(dir, "lib.rs"),
+      "fn h(&self, session_id: String) { let s = self.sessions.lock().unwrap().get(&session_id); }\n",
+    );
+    const r = await scanSource(dir);
+    assert.equal(r.matches.sessionStore.length, 1);
+  });
 });

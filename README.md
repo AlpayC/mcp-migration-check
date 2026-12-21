@@ -217,7 +217,7 @@ node skill/mcp-migration/scripts/mcpcheck.mjs --local http://localhost:3000/mcp
 | Rule   | Severity | Signal                                                              |
 | ------ | -------- | ------------------------------------------------------------------- |
 | MCP001 | critical | legacy-only: answers `initialize`, serves no modern surface          |
-| MCP002 | critical | `Mcp-Session-Id` minted for a *modern* request — the classic hazard  |
+| MCP002 | critical | `Mcp-Session-Id` minted for a *modern* request — the classic hazard. A `sessions` store keyed by `session_id`/`SessionID` in an MCP project is the same rule at warning |
 | MCP003 | warning  | deprecated `logging` capability                                      |
 | MCP004 | warning  | deprecated `sampling` capability                                     |
 | MCP005 | warning  | deprecated `roots` capability                                        |

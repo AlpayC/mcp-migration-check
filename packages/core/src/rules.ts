@@ -117,6 +117,23 @@ function goSdkUnclassifiable(ctx: RuleContext, match: SourceMatch): boolean {
   return deps.length > 0 && deps.every((d) => d.sdkLine === "unknown");
 }
 
+/**
+ * Whether the scanned project declares a direct dependency on any MCP SDK.
+ *
+ * The gate for signals too common to mean anything on their own. A
+ * `sessions[session_id]` in a repository with no MCP dependency is a web app,
+ * and the scan has no business grading it.
+ */
+function dependsOnMcpSdk(ctx: RuleContext): boolean {
+  const src = ctx.source;
+  if (!src) return false;
+  return (
+    src.sdkVersion !== null ||
+    (src.pythonSdkRequirements?.length ?? 0) > 0 ||
+    (src.sdkDependencies ?? []).some((d) => !d.indirect)
+  );
+}
+
 /** Pick the first source match for a signal, if any, for location reporting. */
 function firstMatch(ctx: RuleContext, signal: string): SourceMatch | undefined {
   return ctx.source?.matches[signal]?.[0];
@@ -391,7 +408,29 @@ export const rules: Rule[] = [
       const src = ctx.source?.matches.sessionId?.find(
         (m) => !servesModern(ctx, m.file) && !goSdkUnclassifiable(ctx, m),
       );
-      if (!live && !src) return null;
+
+      // The weaker arm: a `sessions` collection keyed by a `session_id` or
+      // `SessionID`. Those names are ordinary in web code, so this costs a
+      // warning rather than a critical, and needs a declared MCP SDK before it
+      // speaks at all. A Flask login store is not an MCP server's problem.
+      if (!live && !src) {
+        const store = dependsOnMcpSdk(ctx)
+          ? ctx.source?.matches.sessionStore?.find(
+              (m) => !servesModern(ctx, m.file) && !goSdkUnclassifiable(ctx, m),
+            )
+          : undefined;
+        if (!store) return null;
+        return {
+          ruleId: "MCP002",
+          title: "Session state on the modern surface",
+          severity: "warning",
+          detail:
+            "Source keeps a `sessions` collection keyed by a session id, in a project that depends on an MCP SDK, and shows no modern per-request handling beside it. If that store backs the MCP transport, it is the hazard this rule exists for: state held on one instance, which breaks once requests no longer return to it. If it belongs to something else, such as a web login, it is not a migration problem.",
+          fix: "Check what the store is keyed by. If the key comes from the MCP connection, make the modern path stateless: mint an explicit handle and take it back as an ordinary tool argument, or move the state to a store every instance can reach. If the key belongs to an unrelated web session, no change is needed.",
+          specRef: SPEC.transport,
+          location: loc(store),
+        };
+      }
 
       return {
         ruleId: "MCP002",

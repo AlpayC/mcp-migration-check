@@ -62,6 +62,11 @@ function goSdkUnclassifiable(ctx, match) {
   );
   return deps.length > 0 && deps.every((d) => d.sdkLine === "unknown");
 }
+function dependsOnMcpSdk(ctx) {
+  const src = ctx.source;
+  if (!src) return false;
+  return src.sdkVersion !== null || (src.pythonSdkRequirements?.length ?? 0) > 0 || (src.sdkDependencies ?? []).some((d) => !d.indirect);
+}
 function firstMatch(ctx, signal) {
   return ctx.source?.matches[signal]?.[0];
 }
@@ -192,7 +197,21 @@ var rules = [
       const src = ctx.source?.matches.sessionId?.find(
         (m) => !servesModern(ctx, m.file) && !goSdkUnclassifiable(ctx, m)
       );
-      if (!live && !src) return null;
+      if (!live && !src) {
+        const store = dependsOnMcpSdk(ctx) ? ctx.source?.matches.sessionStore?.find(
+          (m) => !servesModern(ctx, m.file) && !goSdkUnclassifiable(ctx, m)
+        ) : void 0;
+        if (!store) return null;
+        return {
+          ruleId: "MCP002",
+          title: "Session state on the modern surface",
+          severity: "warning",
+          detail: "Source keeps a `sessions` collection keyed by a session id, in a project that depends on an MCP SDK, and shows no modern per-request handling beside it. If that store backs the MCP transport, it is the hazard this rule exists for: state held on one instance, which breaks once requests no longer return to it. If it belongs to something else, such as a web login, it is not a migration problem.",
+          fix: "Check what the store is keyed by. If the key comes from the MCP connection, make the modern path stateless: mint an explicit handle and take it back as an ordinary tool argument, or move the state to a store every instance can reach. If the key belongs to an unrelated web session, no change is needed.",
+          specRef: SPEC.transport,
+          location: loc(store)
+        };
+      }
       return {
         ruleId: "MCP002",
         title: "Session state on the modern surface",
@@ -838,6 +857,20 @@ var IGNORED_DIRS = /* @__PURE__ */ new Set([
 var SIGNAL_PATTERNS = {
   initialize: /InitializeRequest|oninitialized|on_initialized|notifications\/initialized|["']initialize["']|["']initialized["']/,
   sessionId: /[Mm]cp-[Ss]ession-[Ii]d|mcpSessionId|mcp_session_id|get_session_id|session_id_generator|stateless_http\s*=\s*False|\bsessionId\b/,
+  /**
+   * A collection of sessions looked up by a session id: the *shape* of session
+   * state, for the spellings `sessionId` above deliberately leaves out.
+   *
+   * Bare `session_id` and Go's `SessionID` / `sessionID` cannot be added to
+   * `sessionId` as plain alternates. Every Flask, Django and net/http cookie
+   * handler uses them, MCP002 is critical, and a `SessionID` tool argument is
+   * exactly what MCP002's own fix recommends. So this matches only an indexing
+   * or lookup of something named `…sessions` by such an id —
+   * `sessions[session_id]`, `self._sessions.get(&session_id)`,
+   * `sessions.Load(sessionID)` — and MCP002 reads it as a warning, and only in
+   * a project that depends on an MCP SDK. See issue #19.
+   */
+  sessionStore: /\b\w*[sS]essions\s*(?:\.\s*(?:lock|read|write|unwrap)\s*\(\s*\)|\.await|\?)*\s*(?:\[\s*|\.\s*(?:get|get_mut|setdefault|pop|insert|remove|entry|contains_key|has|set|delete|Load|Store|LoadOrStore|LoadAndDelete|Delete)\s*\(\s*)&?(?:\w+\.)*(?:session_id|sessionID|SessionID)\b/,
   logging: /["']logging["']|LoggingLevel|LoggingMessageNotification|send_log_message|\b(?:ctx|context)\.(?:debug|info|warning|error|critical|log)\s*\(|\blogging\b\s*:\s*\{/,
   sampling: /["']sampling["']|createMessage|create_message|SamplingMessage|\bsampling\b\s*:\s*\{/,
   roots: /["']roots["']|ListRootsRequest|RootsCapability|list_roots|\broots\b\s*:\s*\{/,
