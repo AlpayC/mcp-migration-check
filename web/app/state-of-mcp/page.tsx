@@ -135,8 +135,8 @@ function Row({
 }
 
 /**
- * The rules a live probe can reach. MCP007, MCP009, MCP010 and MCP011 read a
- * manifest — package.json, Python project metadata, Cargo.toml, go.mod — so
+ * The rules a live probe can reach. MCP007 and MCP009 to MCP012 read a
+ * manifest — package.json, Python project metadata, Cargo.toml, go.mod, .csproj — so
  * they only ever fire on a source scan and would show a misleading zero in
  * this table.
  */

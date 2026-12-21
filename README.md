@@ -56,8 +56,8 @@ takes a week.
 
 ### Languages
 
-A source scan reads **TypeScript, Python, Rust, and Go** MCP servers, each with
-a dependency check against the manifest that pins its SDK:
+A source scan reads **TypeScript, Python, Rust, Go and C#** MCP servers, each
+with a dependency check against the manifest that pins its SDK:
 
 | Language                    | Manifest read                                              | SDK rule   |
 | --------------------------- | ---------------------------------------------------------- | ---------- |
@@ -65,15 +65,17 @@ a dependency check against the manifest that pins its SDK:
 | **Python**                  | `pyproject.toml`, `requirements*.txt`, `Pipfile`, `setup.cfg` | **MCP009** |
 | **Rust**                    | `Cargo.toml`                                                | **MCP010** |
 | **Go**                      | `go.mod`                                                    | **MCP011** |
-| C#                          | —                                                           | none yet   |
+| **C#**                      | `*.csproj`, `Directory.Packages.props`                      | **MCP012** |
 
-Every language with a rule above is also grepped for the protocol signals
-behind MCP001–MCP005, which are language-neutral. **C# is not scanned at all** — the
-scanner does not read `.cs` files and there is no C# SDK rule, so a source scan
-of a C# server reports nothing and that clean result means nothing. That SDK
-moved to a 2.x major of the `ModelContextProtocol` packages, so the TypeScript
-and Python migration advice does not carry over either. Probe a C# server live
-instead: a live probe needs no language at all, it only speaks HTTP.
+The first four languages are also grepped for the protocol signals behind
+MCP001–MCP005, which are language-neutral. **C# gets the SDK check only.** Its
+`.cs` files are not grepped, because names like `sessionId` are everyday
+ASP.NET code and MCP002 is critical. So a C# scan answers one question, "is the
+SDK on a line that speaks the revision?", and a clean result says nothing about
+session state or deprecated capabilities. The C# SDK crossed the break at the
+2.0 major of the `ModelContextProtocol` packages, without a rename, and the
+TypeScript and Python migration advice does not carry over. Probe a C# server
+live for the rest: a live probe needs no language at all, it only speaks HTTP.
 
 **Go is the one that does not rhyme.** The other three SDKs announce the
 protocol break in the version number — a new major, or a rename. Go did not:
@@ -227,6 +229,7 @@ node skill/mcp-migration/scripts/mcpcheck.mjs --local http://localhost:3000/mcp
 | MCP009 | warning  | Python `mcp` constrained to 1.x or importing the v1 `FastMCP` API    |
 | MCP010 | warning  | Rust MCP crate on a pre-2026-07-28 line (source scan only)            |
 | MCP011 | warning  | Go MCP SDK that cannot serve 2026-07-28 (source scan only)           |
+| MCP012 | warning  | C# `ModelContextProtocol` packages below 2.0 (source scan only)      |
 | MCP101 | info     | dual-era: current **and** still accepts the legacy handshake         |
 | MCP102 | info     | session ids issued to legacy clients only                            |
 
@@ -262,16 +265,21 @@ the absence of the modern surface is a defect.
   more authoritative for runtime behavior; the two complement each other.
 - **The web demo only sees the outside.** It probes over HTTP, so it cannot
   reach the SDK rules: MCP007 needs `package.json`, MCP009 needs Python
-  project metadata or source, MCP010 needs `Cargo.toml`, and MCP011 needs
-  `go.mod`. Use the skill or CLI for repository checks.
+  project metadata or source, MCP010 needs `Cargo.toml`, MCP011 needs
+  `go.mod`, and MCP012 needs the MSBuild project files. Use the skill or CLI
+  for repository checks.
 - **MCP001 proves absence, which is the weaker claim.** It fires when the
   legacy handshake answers and no modern signal did. A server whose modern
   surface is hidden behind a WAF, a path-based gateway or an unfamiliar-method
   filter lands there wrongly. The dual-era observation cannot fail the same
   way — it needs a positive modern answer to fire at all.
-- **A source scan does not read C# at all.** `.cs` is not in the scanned
-  extension list, so a C# repository produces no findings and no signals — not
-  a clean bill of health, an empty one. Probe those servers live.
+- **A source scan reads C# manifests, not C# code.** MCP012 reads
+  `PackageReference` items from `*.csproj` (and `.fsproj`/`.vbproj`) and,
+  for central package management, the nearest `Directory.Packages.props`. A
+  version set through an MSBuild property such as `$(McpVersion)`, a range
+  that straddles 2.0, and a reference with no resolvable version are all left
+  unreported rather than guessed. `.cs` is not grepped, so a clean C# scan
+  covers the SDK line and nothing else. Probe those servers live.
 - **The Rust `Cargo.toml` parser is line-oriented and reads only the root
   manifest.** It reads `[dependencies]`, `[dev-dependencies]` and
   `[workspace.dependencies]`, in the inline-string, inline-table and

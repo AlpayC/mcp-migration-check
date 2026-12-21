@@ -54,6 +54,10 @@ const SPEC = {
   // pages it carries as supporting references.
   goSdk: "https://pkg.go.dev/github.com/modelcontextprotocol/go-sdk@v1.7.0/mcp",
   markThreeLabsMcpGo: "https://pkg.go.dev/github.com/mark3labs/mcp-go@v1.0.0/mcp",
+  // C#: the SDK repo and the package. The SDK announcement (`SPEC.sdk`) is
+  // what names 2.0.0 as the C# line for the revision, so MCP012 cites that.
+  csharpSdk: "https://github.com/modelcontextprotocol/csharp-sdk",
+  csharpSdkPackage: "https://www.nuget.org/packages/ModelContextProtocol",
 } as const;
 
 /**
@@ -92,6 +96,9 @@ export const SPEC_VERIFIED_AT: Record<string, string> = {
   // `@latest` page would.
   [SPEC.goSdk]: "2026-09-03",
   [SPEC.markThreeLabsMcpGo]: "2026-09-03",
+  // Read with NuGet's version index and the 1.4.2 and 2.0.0 package binaries.
+  [SPEC.csharpSdk]: "2026-12-21",
+  [SPEC.csharpSdkPackage]: "2026-12-21",
 };
 
 /** The oldest citation date — what a report should quote, not the newest. */
@@ -773,6 +780,35 @@ export const rules: Rule[] = [
         specRef: SPEC.sdk,
         references: [SPEC.goSdk, SPEC.markThreeLabsMcpGo],
         location: hits[0].location,
+      };
+    },
+  },
+
+  {
+    id: "MCP012",
+    title: "C# MCP SDK on a pre-2026-07-28 line",
+    severity: "warning",
+    specRef: SPEC.sdk,
+    references: [SPEC.csharpSdk, SPEC.csharpSdkPackage],
+    evaluate(ctx): Finding | null {
+      const legacy = (ctx.source?.sdkDependencies ?? []).filter(
+        (d) => d.ecosystem === "nuget" && d.sdkLine === "legacy",
+      );
+      if (legacy.length === 0) return null;
+      // Every reference is named, as in MCP010 and MCP011: reporting only the
+      // first hides the rest until it is fixed.
+      const named = legacy
+        .map((d) => `${d.name} ${clamp(d.constraint)} (${d.manifest}:${d.line})`)
+        .join(", ");
+      return {
+        ruleId: "MCP012",
+        title: "C# MCP SDK on a pre-2026-07-28 line",
+        severity: "warning",
+        detail: `The project references the C# SDK below 2.0: ${named}. The ModelContextProtocol packages speak 2026-07-28 from 2.0.0; every 0.x and 1.x release speaks an earlier revision.`,
+        fix: "Move every ModelContextProtocol package to the same 2.x version (ModelContextProtocol, .Core and .AspNetCore are released together). Stable 1.x APIs keep working in v2, and the SDK announcement says its HTTP transport defaults to the stateless mode the revision requires. What breaks is the deprecated roots, sampling and logging APIs, now marked [Obsolete] with pointers to their replacements: build, then work through those warnings.",
+        specRef: SPEC.sdk,
+        references: [SPEC.csharpSdk, SPEC.csharpSdkPackage],
+        location: `${legacy[0].manifest}:${legacy[0].line}`,
       };
     },
   },

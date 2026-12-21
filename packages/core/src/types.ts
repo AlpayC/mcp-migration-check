@@ -58,7 +58,7 @@ export interface CheckResult {
 export type ServerEra = "modern" | "legacy" | "dual" | "unknown";
 
 /** Package ecosystem that declared an MCP SDK dependency. */
-export type Ecosystem = "npm" | "cargo" | "go"; // extensible: "pypi" | "nuget"
+export type Ecosystem = "npm" | "cargo" | "go" | "nuget"; // extensible: "pypi"
 
 /**
  * Cargo section a dependency was declared under.
@@ -87,7 +87,7 @@ export interface SdkDependency {
   /** Raw version constraint as written: "^1.17.0", "3", "3.1.4", "v1.6.1". */
   constraint: string;
   /** Manifest that declared it, relative to scan root — feeds Finding.location. */
-  manifest: string; // "package.json" | "Cargo.toml" | "go.mod"
+  manifest: string; // "package.json" | "Cargo.toml" | "go.mod" | "*.csproj" | "Directory.Packages.props"
   /** Cargo feature flags, when the manifest expresses them. */
   features?: string[];
   /** Cargo section it was declared under; absent for npm and Go. */
@@ -111,7 +111,7 @@ export interface SdkDependency {
    * requirement is classified `unknown` and reported by nothing.
    */
   replaced?: boolean;
-  /** Go: which protocol era `constraint` resolves to. Absent for npm and Cargo. */
+  /** Go and NuGet: which protocol era `constraint` resolves to. Absent for npm and Cargo. */
   sdkLine?: GoSdkLine;
 }
 

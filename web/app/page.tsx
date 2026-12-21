@@ -102,14 +102,15 @@ const EXAMPLES: Array<{ label: string; url: string; auth: "open" | "oauth" }> =
 
 /**
  * Languages a source scan reads, each with the rule that checks its SDK
- * manifest. C# is absent because `.cs` is not scanned at all, so listing it
- * would promise a check that does not happen.
+ * manifest. C# is listed for its manifest check (MCP012) only: `.cs` source is
+ * not grepped, and the README says so.
  */
 const SOURCE_LANGUAGES = [
   { name: "TypeScript", rule: "MCP007" },
   { name: "Python", rule: "MCP009" },
   { name: "Rust", rule: "MCP010" },
   { name: "Go", rule: "MCP011" },
+  { name: "C#", rule: "MCP012" },
 ];
 
 /** What the checker looks for — shown as a ticker under the hero. */
@@ -125,6 +126,7 @@ const RULES = [
   { id: "MCP009", label: "Python SDK on the v1 line" },
   { id: "MCP010", label: "Rust crate on a pre-2026-07-28 line" },
   { id: "MCP011", label: "Go SDK not serving 2026-07-28" },
+  { id: "MCP012", label: "C# SDK below 2.0" },
   { id: "MCP101", label: "Dual-era (not a defect)" },
   { id: "MCP102", label: "Legacy-only session ids (not a defect)" },
 ];

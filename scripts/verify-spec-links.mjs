@@ -62,6 +62,12 @@ const MARKERS = {
     "DiscoverResult",
   "https://pkg.go.dev/github.com/mark3labs/mcp-go@v1.0.0/mcp":
     "ProtocolVersion20260728",
+  // MCP012 names all three packages, so both markers are package names the
+  // rule relies on rather than words any page would carry.
+  "https://github.com/modelcontextprotocol/csharp-sdk":
+    "ModelContextProtocol.AspNetCore",
+  "https://www.nuget.org/packages/ModelContextProtocol":
+    "ModelContextProtocol.Core",
 };
 
 const TIMEOUT_MS = 20_000;

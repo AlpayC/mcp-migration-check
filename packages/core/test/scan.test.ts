@@ -8,10 +8,12 @@ import path from "node:path";
 
 import {
   classifyGoSdkVersion,
+  classifyNuGetVersion,
   classifyPythonSdkSpecifier,
   parseCargoToml,
   parseGoMod,
   parseGoWork,
+  parseMsBuildPackages,
   parsePythonSdkRequirements,
   scanSource,
 } from "../src/scan";
@@ -1245,4 +1247,121 @@ test("the session-store signal reads Rust's lock-and-get chain", async () => {
     const r = await scanSource(dir);
     assert.equal(r.matches.sessionStore.length, 1);
   });
+});
+
+// ── C#: MSBuild manifests and MCP012 ─────────────────────────────────────
+
+test("classifies NuGet versions and ranges by the 2.0 line", () => {
+  const cases: [string, string][] = [
+    ["1.4.2", "legacy"],
+    ["0.9.0-preview.2", "legacy"],
+    ["1.*", "legacy"],
+    ["[1.4.2]", "legacy"],
+    ["[1.0,2.0)", "legacy"],
+    ["(,1.9]", "legacy"],
+    ["2.5.0", "modern"],
+    ["2.0.0-preview.1", "modern"],
+    ["2.*", "modern"],
+    ["[2.0,3.0)", "modern"],
+    ["[1.0,3.0)", "unknown"],
+    ["[1.0,)", "unknown"],
+    ["*", "unknown"],
+    ["$(McpVersion)", "unknown"],
+    ["", "unknown"],
+  ];
+  for (const [version, line] of cases) {
+    assert.equal(classifyNuGetVersion(version), line, version);
+  }
+});
+
+test("reads PackageReference in either attribute order, with a Version child", () => {
+  const entries = parseMsBuildPackages(
+    [
+      "<Project>",
+      "  <ItemGroup>",
+      '    <PackageReference Include="ModelContextProtocol" Version="1.4.2" />',
+      '    <PackageReference Version="1.3.0" Include="ModelContextProtocol.Core" />',
+      '    <PackageReference Include="ModelContextProtocol.AspNetCore">',
+      "      <Version>1.2.0</Version>",
+      "    </PackageReference>",
+      '    <!-- <PackageReference Include="ModelContextProtocol" Version="0.1.0" /> -->',
+      "  </ItemGroup>",
+      "</Project>",
+    ].join("\n"),
+  );
+  assert.deepEqual(
+    entries.map((e) => [e.name, e.version, e.line]),
+    [
+      ["ModelContextProtocol", "1.4.2", 3],
+      ["ModelContextProtocol.Core", "1.3.0", 4],
+      ["ModelContextProtocol.AspNetCore", "1.2.0", 5],
+    ],
+    "a commented-out reference is not a reference",
+  );
+});
+
+async function scanTree(files: Record<string, string>) {
+  let result: Awaited<ReturnType<typeof scanSource>> | undefined;
+  await withTempDir(async (dir) => {
+    for (const [name, body] of Object.entries(files)) {
+      await fs.mkdir(path.dirname(path.join(dir, name)), { recursive: true });
+      await fs.writeFile(path.join(dir, name), body);
+    }
+    result = await scanSource(dir);
+  });
+  return result!;
+}
+
+const csproj = (ref: string) =>
+  `<Project Sdk="Microsoft.NET.Sdk.Web">\n  <ItemGroup>\n    ${ref}\n  </ItemGroup>\n</Project>\n`;
+
+test("a C# server on the 1.x SDK fires MCP012 at its csproj line", async () => {
+  const r = await scanTree({
+    "src/Notes/Notes.csproj": csproj('<PackageReference Include="ModelContextProtocol.AspNetCore" Version="1.4.2" />'),
+  });
+  const f = evaluate({ source: r }).find((x) => x.ruleId === "MCP012");
+  assert.ok(f, "a C# scan used to report nothing at all");
+  assert.equal(f.severity, "warning");
+  assert.equal(f.location, "src/Notes/Notes.csproj:3");
+});
+
+test("a C# server on 2.x is quiet", async () => {
+  const r = await scanTree({
+    "Notes.csproj": csproj('<PackageReference Include="ModelContextProtocol" Version="2.5.0" />'),
+  });
+  assert.deepEqual(evaluate({ source: r }), []);
+});
+
+test("central package management points the finding at Directory.Packages.props", async () => {
+  const r = await scanTree({
+    "Directory.Packages.props": [
+      "<Project>",
+      "  <ItemGroup>",
+      '    <PackageVersion Include="ModelContextProtocol" Version="1.4.2" />',
+      "  </ItemGroup>",
+      "</Project>",
+    ].join("\n"),
+    "src/A/A.csproj": csproj('<PackageReference Include="ModelContextProtocol" />'),
+    "src/B/B.csproj": csproj('<PackageReference Include="ModelContextProtocol" />'),
+  });
+  const deps = (r.sdkDependencies ?? []).filter((d) => d.ecosystem === "nuget");
+  assert.equal(deps.length, 1, "two projects sharing one central version are one line to change");
+  const f = evaluate({ source: r }).find((x) => x.ruleId === "MCP012");
+  assert.ok(f);
+  assert.equal(f.location, "Directory.Packages.props:3");
+});
+
+test("a reference whose version cannot be resolved reports nothing", async () => {
+  const r = await scanTree({
+    "A.csproj": csproj('<PackageReference Include="ModelContextProtocol" Version="$(McpVersion)" />'),
+    "B/B.csproj": csproj('<PackageReference Include="ModelContextProtocol" />'),
+  });
+  assert.ok(!evaluate({ source: r }).some((x) => x.ruleId === "MCP012"));
+});
+
+test("an extension package is not read as the SDK itself", async () => {
+  const r = await scanTree({
+    "A.csproj": csproj('<PackageReference Include="ModelContextProtocol.Extensions.Tasks" Version="1.0.0" />'),
+  });
+  assert.deepEqual(r.sdkDependencies?.filter((d) => d.ecosystem === "nuget"), []);
 });

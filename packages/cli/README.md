@@ -44,11 +44,11 @@ mcp-migration-check --local <url>    Allow localhost/private targets (SSRF guard
 mcp-migration-check ... --json       Machine-readable output
 ```
 
-A source scan covers **TypeScript, Python, Rust, and Go** servers, reading
-`package.json`, Python project metadata, `Cargo.toml` and `go.mod` respectively
-for the SDK rules below. C# is not scanned at all — `.cs` files are not read —
-so probe those servers live instead. A live probe works against any server, in
-any language.
+A source scan covers **TypeScript, Python, Rust, Go and C#** servers, reading
+`package.json`, Python project metadata, `Cargo.toml`, `go.mod` and the MSBuild
+project files respectively for the SDK rules below. For C# that is the whole
+scan: `.cs` files are not read, so probe those servers live for everything
+else. A live probe works against any server, in any language.
 
 Exit codes: `0` no critical findings · `1` at least one critical finding ·
 `2` inconclusive (unreachable, blocked, or nothing to scan). That makes it
@@ -70,6 +70,7 @@ usable as a CI gate directly, or via the
 | MCP009 | warning  | Python `mcp` constrained to 1.x or importing the v1 `FastMCP` API   |
 | MCP010 | warning  | Rust MCP crate on a pre-2026-07-28 line (source scan only)           |
 | MCP011 | warning  | Go MCP SDK that cannot serve 2026-07-28 (source scan only)          |
+| MCP012 | warning  | C# `ModelContextProtocol` packages below 2.0 (source scan only)     |
 | MCP101 | info     | dual-era: current **and** still accepts the legacy handshake        |
 | MCP102 | info     | session ids issued to legacy clients only                           |
 
