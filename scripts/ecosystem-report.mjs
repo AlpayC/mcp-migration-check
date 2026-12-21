@@ -52,10 +52,10 @@
  *
  * Two dates are available and they are not equally strong:
  *
- * - `repository.url` → GitHub's `pushed_at`, plus `archived`. This is the real
- *   maintenance signal. It needs the GitHub API, so it needs `GITHUB_TOKEN` to
- *   cover more than 60 repositories per hour; without one the run dates what
- *   it can and reports the coverage honestly rather than quietly guessing.
+ * - `repository.url` → GitHub's `pushedAt`, plus `isArchived`. This is the
+ *   real maintenance signal. It comes from the GraphQL API, which needs
+ *   `GITHUB_TOKEN`; without one the run dates nothing and says so rather than
+ *   quietly guessing.
  * - The registry's own `updatedAt`, which every entry has for free. Weaker: it
  *   says when someone last published a version, not when the code moved. Used
  *   only where no repository date could be had, and labelled as such.
@@ -203,15 +203,56 @@ function githubRepoKey(url) {
   return `${parts[0]}/${parts[1]}`.toLowerCase();
 }
 
+/** Repositories per GraphQL request. GitHub caps a query at 500,000 nodes. */
+const DATE_BATCH = 100;
+/** Attempts per batch before it is counted as failed. */
+const DATE_ATTEMPTS = 3;
+/** Secondary-limit waits per batch before it is counted as failed. */
+const MAX_SECONDARY_WAITS = 5;
+
+/**
+ * One aliased GraphQL query for a batch of `owner/name` keys.
+ *
+ * Owner and name travel as variables, never spliced into the query text: they
+ * come from registry entries anyone can publish, and a quote in one would
+ * otherwise rewrite the query.
+ */
+function repoDatesQuery(keys) {
+  const params = [];
+  const fields = [];
+  const variables = {};
+  keys.forEach((key, i) => {
+    const [owner, name] = key.split("/");
+    params.push(`$o${i}: String!`, `$n${i}: String!`);
+    fields.push(`r${i}: repository(owner: $o${i}, name: $n${i}) { pushedAt isArchived isDisabled }`);
+    variables[`o${i}`] = owner;
+    variables[`n${i}`] = name;
+  });
+  return {
+    query: `query(${params.join(", ")}) { rateLimit { remaining resetAt } ${fields.join(" ")} }`,
+    variables,
+  };
+}
+
 /**
  * Ask GitHub when each repository was last pushed to.
  *
+ * Through GraphQL, a hundred repositories per request. The REST version asked
+ * one repository per request, and with some twenty-four thousand repositories
+ * and 5,000 requests an hour it hit the limit on every full run: the report of
+ * 2026-12-21 dated 4,932 and put the rest on the weaker registry timestamp.
+ * Batched, the same work is a few hundred requests and well inside the hourly
+ * GraphQL budget.
+ *
+ * Failure is loud. The first pass of that same run dated nothing at all: every
+ * request failed, each failure was counted and swallowed, and the run printed
+ * "0 repositories dated" as if that were an answer. A batch is now retried
+ * with backoff, and failures are reported by count and returned, so the
+ * caller can say so and exit non-zero.
+ *
  * Deduplicated by repository, because one repo commonly publishes several
- * registry entries. Stops the moment the rate limit is exhausted rather than
- * spending an hour on 403s. Everything not reached falls back to the registry
- * timestamp, and the report prints the source split. A dating pass that
- * silently covers a third of the sample and says nothing is worse than no
- * dating at all.
+ * registry entries. Stops at the rate limit rather than spending an hour on
+ * refusals, and everything not reached falls back to the registry timestamp.
  */
 async function collectRepoDates(targets, cache) {
   const keys = new Set();
@@ -220,77 +261,132 @@ async function collectRepoDates(targets, cache) {
     if (key && !cache.has(key)) keys.add(key);
   }
 
-  const stats = { asked: 0, cached: cache.size, rateLimited: false, failed: 0 };
+  const stats = { asked: 0, cached: cache.size, rateLimited: false, failed: 0, total: keys.size };
   if (SKIP_DATES || keys.size === 0) return stats;
 
   if (!GITHUB_TOKEN) {
+    // GraphQL has no anonymous access, and the anonymous REST allowance of 60
+    // an hour would date well under one percent of the sample anyway.
     console.error(
-      `  no GITHUB_TOKEN — GitHub allows 60 requests/hour unauthenticated, and ` +
-        `${keys.size} repositories need dating. Most rows will use the ` +
-        `registry timestamp instead.`,
+      `  no GITHUB_TOKEN — ${keys.size} repositories stay undated and fall back ` +
+        `to the registry timestamp. Set GITHUB_TOKEN (or GH_TOKEN) and re-run ` +
+        `with --top-up to date them.`,
     );
+    stats.failed = keys.size;
+    stats.noToken = true;
+    return stats;
   }
 
   const pending = [...keys];
-  let next = 0;
-  const workers = Math.min(GITHUB_TOKEN ? 8 : 2, pending.length);
+  for (let start = 0; start < pending.length; start += DATE_BATCH) {
+    const batch = pending.slice(start, start + DATE_BATCH);
+    const body = JSON.stringify(repoDatesQuery(batch));
+    let result = null;
+    let secondaryWaits = 0;
 
-  async function worker() {
-    for (;;) {
-      if (stats.rateLimited) return;
-      const i = next++;
-      if (i >= pending.length) return;
-      const key = pending[i];
-
+    for (let attempt = 1; attempt <= DATE_ATTEMPTS && !result; attempt++) {
       try {
-        const res = await fetch(`https://api.github.com/repos/${key}`, {
+        const res = await fetch("https://api.github.com/graphql", {
+          method: "POST",
           headers: {
             "user-agent": UA,
-            accept: "application/vnd.github+json",
-            ...(GITHUB_TOKEN ? { authorization: `Bearer ${GITHUB_TOKEN}` } : {}),
+            "content-type": "application/json",
+            authorization: `Bearer ${GITHUB_TOKEN}`,
           },
-          signal: AbortSignal.timeout(20_000),
+          body,
+          signal: AbortSignal.timeout(60_000),
         });
-        stats.asked++;
-
         if (res.status === 403 || res.status === 429) {
+          // Two different refusals share these statuses. The hourly budget
+          // being spent is final for this run. A secondary limit, GitHub's
+          // brake on requests per minute, is not: it names a wait, and the
+          // run continues after it. The first GraphQL run stopped for good at
+          // 14,300 repositories on a secondary limit with the hourly budget
+          // barely touched.
           if (res.headers.get("x-ratelimit-remaining") === "0") {
-            stats.rateLimited = true;
             const reset = Number(res.headers.get("x-ratelimit-reset") ?? 0) * 1000;
+            stats.rateLimited = true;
             console.error(
               `\n  GitHub rate limit reached after ${stats.asked} repositories` +
                 (reset ? `; it resets at ${new Date(reset).toISOString()}` : "") +
-              `. The rest fall back to registry timestamps.`,
+                `. The rest fall back to registry timestamps.`,
             );
-            return;
+            break;
           }
-        }
-        if (res.status === 404 || res.status === 451) {
-          // Gone or blocked: that is itself a fact about the server.
-          cache.set(key, { pushedAt: null, archived: false, missing: true });
+          if (secondaryWaits >= MAX_SECONDARY_WAITS) {
+            throw new Error(`still throttled after ${MAX_SECONDARY_WAITS} waits`);
+          }
+          secondaryWaits++;
+          const wait = Math.max(Number(res.headers.get("retry-after")) || 60, 1);
+          process.stderr.write(`\n  GitHub asks to slow down; waiting ${wait}s…\n`);
+          await new Promise((r) => setTimeout(r, wait * 1000));
+          attempt--; // A wait GitHub asked for is not a failed attempt.
           continue;
         }
-        if (!res.ok) {
-          stats.failed++;
-          continue;
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await res.json();
+        if (!json.data) {
+          const limited = json.errors?.some((e) => e.type === "RATE_LIMITED");
+          if (limited) {
+            stats.rateLimited = true;
+            console.error(
+              `\n  GitHub GraphQL rate limit reached after ${stats.asked} repositories. ` +
+                `The rest fall back to registry timestamps.`,
+            );
+            break;
+          }
+          throw new Error(json.errors?.[0]?.message ?? "no data in response");
         }
-
-        const repo = await res.json();
-        cache.set(key, {
-          pushedAt: repo.pushed_at ?? null,
-          archived: Boolean(repo.archived || repo.disabled),
-          missing: false,
-        });
-      } catch {
-        stats.failed++;
-      } finally {
-        process.stderr.write(`\r  dating: ${cache.size}/${keys.size + stats.cached}…`);
+        result = json;
+      } catch (err) {
+        if (attempt === DATE_ATTEMPTS) {
+          console.error(`\n  dating batch at ${start} failed ${DATE_ATTEMPTS} times: ${err.message}`);
+        } else {
+          await new Promise((r) => setTimeout(r, 2_000 * attempt));
+        }
       }
     }
+    if (stats.rateLimited) break;
+    if (!result) {
+      stats.failed += batch.length;
+      continue;
+    }
+
+    // A repository that does not resolve comes back as null with a NOT_FOUND
+    // error on its alias: gone, renamed or private. That is itself a fact
+    // about the server, as the REST 404 was. Any other per-repository error
+    // says nothing about the repository, so it stays undated.
+    const notFound = new Set(
+      (result.errors ?? [])
+        .filter((e) => e.type === "NOT_FOUND")
+        .map((e) => e.path?.[0]),
+    );
+    batch.forEach((key, i) => {
+      const repo = result.data[`r${i}`];
+      stats.asked++;
+      if (repo) {
+        cache.set(key, {
+          pushedAt: repo.pushedAt ?? null,
+          archived: Boolean(repo.isArchived || repo.isDisabled),
+          missing: false,
+        });
+      } else if (notFound.has(`r${i}`)) {
+        cache.set(key, { pushedAt: null, archived: false, missing: true });
+      } else {
+        stats.failed++;
+      }
+    });
+    process.stderr.write(`\r  dating: ${Math.min(start + DATE_BATCH, pending.length)}/${pending.length}…`);
   }
 
-  await Promise.all(Array.from({ length: workers }, worker));
-  process.stderr.write(`\r  dating: ${cache.size} repositories dated\n`);
+  const dated = stats.asked - stats.failed;
+  process.stderr.write(`\r  dating: ${dated} of ${pending.length} repositories dated\n`);
+  if (stats.failed > 0) {
+    console.error(
+      `  ${stats.failed} repositories could not be dated because their requests failed. ` +
+        `They fall back to the registry timestamp; re-run with --top-up to retry them.`,
+    );
+  }
   return stats;
 }
 
@@ -754,8 +850,13 @@ function renderMarkdown({ probed, summary, entries, localOnly, startedAt, dateSt
           "undated — the registry date always fills in — but that many rows rest " +
           "on the weaker of the two signals. Re-running the dating pass after " +
           "the limit resets moves them across."
-        : ", because GitHub had no answer for them: the repository is private, " +
-          "renamed, deleted, or not hosted there."),
+        : dateStats?.failed
+          ? `, because ${dateStats.noToken ? "no GitHub token was set for the dating pass" : `${dateStats.failed} dating requests failed`}. ` +
+            "Nothing went undated — the registry date always fills in — but " +
+            "those rows rest on the weaker of the two signals until a top-up " +
+            "run dates them."
+          : ", because GitHub had no answer for them: the repository is private, " +
+            "renamed, deleted, or not hosted there."),
   );
   out.push("");
   out.push(

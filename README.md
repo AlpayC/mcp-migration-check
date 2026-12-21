@@ -21,7 +21,7 @@
 returned enough protocol or authentication signal to grade. **41.2% serve the
 legacy protocol only.** A further 20.0% are dual-era — current *and* still
 answering the old handshake, which the revision permits and this report does
-not count against them. Narrowed to the 51,310 servers touched since the
+not count against them. Narrowed to the 50,163 servers touched since the
 revision shipped, 40.3% are legacy-only. An earlier version of this snapshot
 could not tell dual-era and legacy-only apart; see
 [the postmortem](#mcp001-told-servers-to-break-their-own-users).
@@ -473,10 +473,12 @@ never touched again. So each row is dated: from the linked GitHub repository's
 last push where there is one, and from the registry entry's own `updatedAt`
 otherwise. The report cross-tabs protocol era against that date, and restates
 the headline over the servers whose code has been touched since the revision
-shipped — the ones that *could* have migrated. Set `GITHUB_TOKEN` for it to
-cover more than 60 repositories an hour; without one the run dates what it can
-and prints the coverage rather than guessing. `--no-dates` skips the pass,
-`--active-window <days>` moves the line (default 180).
+shipped — the ones that *could* have migrated. Dating goes through GitHub's
+GraphQL API, a hundred repositories per request, so one run dates every linked
+repository; it needs `GITHUB_TOKEN` (or `GH_TOKEN`), and without one the rows
+fall back to the registry timestamp and the report says so. `--no-dates`
+skips the pass, and `--top-up` re-dates a finished report without probing
+anything again.
 
 The two dates are not the same claim and the report says which one each row
 rests on: a push is evidence about the code, a registry timestamp only says
