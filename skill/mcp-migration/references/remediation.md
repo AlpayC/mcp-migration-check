@@ -249,9 +249,12 @@ issued specifically for them as the intended audience (RFC 8707).
 `@modelcontextprotocol/sdk`.
 
 **Why the package name is the signal.** `@modelcontextprotocol/sdk` *is* the v1
-line. Its last release is `1.30.0` and it speaks the pre-2026-07-28 protocol.
-There is no `2.x` of that package and there never will be — v2 shipped under
-new names on 2026-07-27.
+line. It is now in maintenance and still publishes 1.x releases (`1.32.3` on
+2026-12-17), so a recent version number does not mean the server is current.
+Every one of those releases implements the spec up to 2025-11-25. Its README
+says 2026-07-28 support is not planned for v1.x, and bug and security fixes are
+promised for at least six months after v2 shipped on 2026-07-27. There is no
+`2.x` of that package; v2 shipped under new names instead.
 
 **There is no single package to move to.** This is the part that trips people
 who read "upgrade to v2" and look for one dependency. The v1 package was

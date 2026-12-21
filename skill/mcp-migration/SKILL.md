@@ -23,7 +23,8 @@ checker looks for break existing servers:
 3. **`logging`, `sampling`, and `roots` are deprecated** — still functional, with
    a twelve-month minimum window, but new implementations should not adopt them.
 4. **The TypeScript SDK moved to v2 under new package names.**
-   `@modelcontextprotocol/sdk` is the v1 line and stops at 1.30.0. v2 ships as
+   `@modelcontextprotocol/sdk` is the v1 maintenance line: it still gets 1.x
+   bug-fix releases, but none of them speaks 2026-07-28. v2 ships as
    `@modelcontextprotocol/server` + `@modelcontextprotocol/client` (plus
    `/core` and an `/express`, `/fastify` or `/hono` adapter).
 5. **The Python SDK moved to v2 under the same package name.** The official

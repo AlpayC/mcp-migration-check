@@ -372,8 +372,9 @@ you to upgrade to `^2` and run "the official v1→v2 codemod". Both halves were
 wrong in different ways, and neither was caught by reading the code — only by
 checking against npm and the spec:
 
-- `@modelcontextprotocol/sdk` has **never published a 2.x**. It tops out at
-  1.30.0. So the fix text named a version that does not resolve.
+- `@modelcontextprotocol/sdk` has **never published a 2.x**. It was at 1.30.0
+  then, and it has kept shipping 1.x maintenance releases since. None of them
+  speaks 2026-07-28. So the fix text named a version that does not resolve.
 - v2 exists, but as a **package rename**: `@modelcontextprotocol/server`,
   `/client`, `/core`, `/node` and the HTTP adapters, all published 2026-07-27.
 - The codemod is real, and is its own package:

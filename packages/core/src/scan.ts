@@ -665,8 +665,9 @@ const MODERN_PACKAGES = [
 /**
  * Read what `package.json` says about which SDK line this project is on.
  *
- * `@modelcontextprotocol/sdk` *is* the v1 line — it tops out at 1.30.0 and
- * speaks the pre-2026-07-28 protocol. The v2 SDK ships under different names
+ * `@modelcontextprotocol/sdk` *is* the v1 line. It keeps shipping maintenance
+ * releases (1.32.3 as of 2026-12-17), and none of them speaks 2026-07-28, so no
+ * version number on it can mean "current". The v2 SDK ships under different names
  * entirely, so the presence of a dependency is the signal, not the number
  * after it — in both directions.
  */

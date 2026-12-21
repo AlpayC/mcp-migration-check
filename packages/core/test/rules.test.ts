@@ -655,10 +655,11 @@ test("an info finding costs no points, so compatibility cannot lower a grade", (
 });
 
 test("MCP007 fires on any @modelcontextprotocol/sdk dependency", () => {
-  // That package name IS the v1 line: it stops at 1.30.0 and speaks the
-  // pre-2026-07-28 protocol. v2 shipped as @modelcontextprotocol/server and
-  // @modelcontextprotocol/client instead, so the package name is the signal.
-  for (const version of ["^1.17.0", "1.30.0", "~1.0.0", "^1"]) {
+  // That package name IS the v1 line. It still ships maintenance releases
+  // (1.32.3 on 2026-12-17), all of them on the pre-2026-07-28 protocol. v2
+  // shipped as @modelcontextprotocol/server and @modelcontextprotocol/client
+  // instead, so the package name is the signal and the number is not.
+  for (const version of ["^1.17.0", "1.30.0", "^1.32.3", "~1.0.0", "^1"]) {
     const findings = evaluate({ source: withSdk(version) });
     const f = findings.find((x) => x.ruleId === "MCP007");
     assert.ok(f, `MCP007 should fire for ${version}`);
