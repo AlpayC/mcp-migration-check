@@ -4,9 +4,9 @@ The MCP revision dated **2026-07-28** removed protocol-level sessions, formalize
 
 **41.2% of the 54943 graded endpoints serve the legacy protocol only** — they answer the removed `initialize` handshake and no modern surface responded. A further 20.0% are dual-era: they serve 2026-07-28 *and* keep answering the old handshake, which the revision explicitly permits and this report does not count against them.
 
-**Narrowed to servers that could have migrated** — the 51310 whose repository or registry entry has been touched since 2026-07-28 — 40.3% are still legacy-only. That is the number worth arguing about. The rest of the sample has not been edited since the revision shipped, so it is not evidence of anyone declining to move.
+**Narrowed to servers that could have migrated** — the 50163 whose repository or registry entry has been touched since 2026-07-28 — 40.3% are still legacy-only. That is the number worth arguing about. The rest of the sample has not been edited since the revision shipped, so it is not evidence of anyone declining to move.
 
-Those two words, "or registry entry", carry a lot. Split by which date the row rests on: of the 4896 dated by a repository push, 24.9% are legacy-only; of the 46414 resting on a registry timestamp, 41.9% are. Some of that gap is composition rather than substance — the registry-dated group has 32.5% whose era could not be determined at all, against 47.1% among the repository-dated — but the stronger signal is also the less flattering one, and it is the half to trust.
+Those two words, "or registry entry", carry a lot. Split by which date the row rests on: of the 21757 dated by a repository push, 41.3% are legacy-only; of the 28406 resting on a registry timestamp, 39.4% are. Some of that gap is composition rather than substance — the registry-dated group has 37.6% whose era could not be determined at all, against 29.5% among the repository-dated — but the stronger signal is also the less flattering one, and it is the half to trust.
 
 ## Sample
 
@@ -46,14 +46,14 @@ A dead endpoint that returns 200 is indistinguishable from a maintained one that
 
 | | modern | dual | legacy | unknown | All |
 | --- | --- | --- | --- | --- | --- |
-| last activity on or after 2026-07-28 | 2536 | 10704 | 20682 | 17388 | 51310 |
-| last activity before 2026-07-28 | 32 | 165 | 1421 | 1152 | 2770 |
-| repository archived, disabled or gone | 2 | 119 | 537 | 205 | 863 |
+| last activity on or after 2026-07-28 | 2427 | 10444 | 20192 | 17100 | 50163 |
+| last activity before 2026-07-28 | 26 | 94 | 999 | 802 | 1921 |
+| repository archived, disabled or gone | 117 | 450 | 1449 | 843 | 2859 |
 | no date could be obtained | 0 | 0 | 0 | 0 | 0 |
 
-Dates came from a repository for 5011 of the graded endpoints (9.1%), from the registry entry for 49932, and could not be had at all for 0.
+Dates came from a repository for 22453 of the graded endpoints (40.9%), from the registry entry for 32490, and could not be had at all for 0.
 
-25336 graded endpoints link a repository, so that is the ceiling on the stronger signal. 20325 of them are counted on the registry timestamp anyway, because the GitHub rate limit was reached mid-run. Nothing went undated — the registry date always fills in — but that many rows rest on the weaker of the two signals. Re-running the dating pass after the limit resets moves them across.
+25336 graded endpoints link a repository, so that is the ceiling on the stronger signal. 2883 of them are counted on the registry timestamp anyway, because GitHub had no answer for them: the repository is private, renamed, deleted, or not hosted there.
 
 The two dates are not the same claim. A repository push is evidence about the code; a registry `updatedAt` only says when someone last published an entry, which for a server listed once and forgotten is its original publication date. Rows resting on the weaker signal are counted, but the split above is how you can tell how much of the table they hold up.
 

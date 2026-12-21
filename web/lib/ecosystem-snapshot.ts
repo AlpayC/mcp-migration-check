@@ -25,18 +25,18 @@ export const SNAPSHOT = {
     "legacy": 22640,
     "unknown": 18745
   },
-  "touchedSinceSpec": 51310,
-  "legacyAmongTouched": 20682,
+  "touchedSinceSpec": 50163,
+  "legacyAmongTouched": 20192,
   "touchedBySource": {
     "repository": {
-      "total": 4896,
-      "legacy": 1217,
-      "unknownEra": 2307
+      "total": 21757,
+      "legacy": 8991,
+      "unknownEra": 6418
     },
     "registry": {
-      "total": 46414,
-      "legacy": 19465,
-      "unknownEra": 15081
+      "total": 28406,
+      "legacy": 11201,
+      "unknownEra": 10682
     }
   },
   "withCritical": 24763,

@@ -21,7 +21,7 @@
 returned enough protocol or authentication signal to grade. **41.2% serve the
 legacy protocol only.** A further 20.0% are dual-era — current *and* still
 answering the old handshake, which the revision permits and this report does
-not count against them. Narrowed to the 51,310 servers touched since the
+not count against them. Narrowed to the 50,163 servers touched since the
 revision shipped, 40.3% are legacy-only. An earlier version of this snapshot
 could not tell dual-era and legacy-only apart; see
 [the postmortem](#mcp001-told-servers-to-break-their-own-users).
