@@ -537,7 +537,7 @@ async function withTempDir(run: (dir: string) => Promise<void>): Promise<void> {
   }
 }
 
-test("the scan does not follow a symlink out of the tree it was given", async () => {
+test("the scan does not follow a symlink out of the tree it was given", async (t) => {
   // A symlink is neither a directory nor, to `!isDirectory()`, anything worth
   // excluding — so `escape.go -> ../outside.txt` used to be read, and its lines
   // were reported as `escape.go:2`. That attributes content from outside the
@@ -546,7 +546,16 @@ test("the scan does not follow a symlink out of the tree it was given", async ()
     const repo = path.join(dir, "repo");
     await fs.mkdir(repo);
     await fs.writeFile(path.join(dir, "outside.txt"), "Mcp-Session-Id: leaked\n");
-    await fs.symlink(path.join("..", "outside.txt"), path.join(repo, "escape.go"));
+    try {
+      await fs.symlink(path.join("..", "outside.txt"), path.join(repo, "escape.go"));
+    } catch (err) {
+      // Windows refuses to create a symlink without Developer Mode or admin
+      // rights. Nothing about the scan is being tested at that point, so this
+      // is a skip, as with mkfifo below. CI runs on Linux, where it is not.
+      if ((err as NodeJS.ErrnoException).code !== "EPERM") throw err;
+      t.skip("creating symlinks is not permitted on this machine");
+      return;
+    }
 
     const result = await scanSource(repo);
     assert.equal(result.filesScanned, 0, "the symlinked file must not be read");
