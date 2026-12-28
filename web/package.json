@@ -23,13 +23,13 @@
     "tailwind-merge": "^3.7.3"
   },
   "devDependencies": {
-    "@opennextjs/cloudflare": "^1.21.1",
+    "@opennextjs/cloudflare": "^1.21.2",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/canvas-confetti": "^1.9.0",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "postcss": "^8.5.35",
     "tailwindcss": "^4.3.3",
-    "wrangler": "^4.146.0"
+    "wrangler": "^4.177.0"
   }
 }
